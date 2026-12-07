@@ -34,6 +34,27 @@ body {
   box-shadow: 0 0 0 1px var(--edge), 0 20px 60px rgba(0, 0, 0, 0.6);
 }
 
+.stage {
+  position: relative;
+}
+
+.status {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(27, 30, 38, 0.92);
+  border: 1px solid var(--edge);
+  color: #e8eaf0;
+  font: 500 14px/1.2 system-ui, sans-serif;
+}
+
+.status[hidden] {
+  display: none;
+}
+
 .palette {
   height: var(--bar-h);
   flex: none;

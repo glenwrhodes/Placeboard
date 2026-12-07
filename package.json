@@ -6,7 +6,7 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test"
+    "test": "node --test --test-timeout=10000 \"test/*.test.js\""
   },
   "engines": {
     "node": ">=22"
@@ -14,7 +14,9 @@
   "author": "Tiny Moosh Games Inc.",
   "license": "UNLICENSED",
   "dependencies": {
-    "express": "^5.3.0"
+    "better-sqlite3": "^13.2.0",
+    "express": "^5.3.0",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "playwright": "^1.65.2"

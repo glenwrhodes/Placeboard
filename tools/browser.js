@@ -1,7 +1,10 @@
-// Dev helper: runs `npm start` on a spare port, opens a headless page,
-// runs `fn(page, url)`, then closes the browser and stops the server.
-const { spawn } = require('node:child_process');
+// Dev helper: runs `npm start` on a spare port with a throwaway database,
+// opens a headless page, runs `fn(page, ctx)`, then cleans everything up.
+// ctx = { url, restartServer() } — restartServer stops and starts the real
+// server process on the same database, like a server restart in production.
+const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
@@ -19,38 +22,65 @@ function findChromium() {
   return undefined;
 }
 
-async function waitForServer(url, tries = 50) {
+async function waitFor(check, what, tries = 50) {
   for (let i = 0; i < tries; i++) {
-    try { if ((await fetch(url)).ok) return; } catch {}
+    if (await check()) return;
     await new Promise((r) => setTimeout(r, 100));
   }
-  throw new Error('server did not start');
+  throw new Error(`timed out waiting for ${what}`);
 }
 
-async function withServerPage(fn, { width = 1280, height = 800 } = {}) {
-  const server = spawn('npm', ['start'], {
-    env: { ...process.env, PORT: String(PORT) },
+const serverUp = (url) => fetch(url).then((r) => r.ok, () => false);
+
+function startServerProcess(dbPath) {
+  const proc = spawn('npm', ['start'], {
+    env: { ...process.env, PORT: String(PORT), DB_PATH: dbPath },
     shell: true,
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'inherit'],
   });
-  server.stdout.on('data', (d) => process.stdout.write(`[server] ${d}`));
+  proc.stdout.on('data', (d) => process.stdout.write(`[server] ${d}`));
+  return proc;
+}
+
+function stopServerProcess(proc) {
+  // npm start spawns node as a child; kill the whole tree.
+  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true });
+  else proc.kill();
+}
+
+async function withServerPage(fn, { width = 1280, height = 800 } = {}) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'placeboard-check-'));
+  const dbPath = path.join(tmp, 'check.db');
+  const url = `http://localhost:${PORT}/`;
+  let proc = startServerProcess(dbPath);
   let browser;
   const errors = [];
+  let restarting = false; // reconnect attempts are refused while the server is down
+
+  const restartServer = async () => {
+    restarting = true;
+    stopServerProcess(proc);
+    await waitFor(async () => !(await serverUp(url)), 'server to stop');
+    proc = startServerProcess(dbPath);
+    await waitFor(() => serverUp(url), 'server to start');
+    restarting = false;
+  };
+  const expectedError = (text) => restarting && text.includes('ERR_CONNECTION_REFUSED');
+
   try {
-    const url = `http://localhost:${PORT}/`;
-    await waitForServer(url);
+    await waitFor(() => serverUp(url), 'server to start');
     browser = await chromium.launch({ headless: true, executablePath: findChromium() });
     const page = await browser.newPage({ viewport: { width, height } });
     page.on('pageerror', (e) => errors.push(e.message));
-    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+    page.on('console', (m) => m.type() === 'error' && !expectedError(m.text()) && errors.push(m.text()));
     await page.goto(url);
-    await fn(page, url);
+    await fn(page, { url, restartServer });
   } finally {
     if (browser) await browser.close();
-    // npm start spawns node as a child; kill the whole tree on Windows.
-    if (process.platform === 'win32') spawn('taskkill', ['/pid', String(server.pid), '/T', '/F'], { windowsHide: true });
-    else server.kill();
+    stopServerProcess(proc);
+    await waitFor(async () => !(await serverUp(url)), 'server to stop').catch(() => {});
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
   if (errors.length) {
     console.log('page errors:', errors);
