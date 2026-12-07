@@ -10,7 +10,12 @@
   <main id="stage" class="stage">
     <div id="frame" class="frame"></div>
     <canvas id="board" width="256" height="256"></canvas>
+    <div id="hover" class="hover" hidden></div>
     <div id="status" class="status" role="status" hidden></div>
+    <div id="online" class="pill online" aria-live="polite" hidden>
+      <span class="dot"></span><span class="count">0</span> <span class="label">people here</span>
+    </div>
+    <div id="coords" class="pill coords" hidden></div>
   </main>
   <nav id="palette" class="palette" aria-label="Colours"></nav>
   <script src="board.js"></script>

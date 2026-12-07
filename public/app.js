@@ -6,6 +6,9 @@ const paletteEl = document.getElementById('palette');
 const stage = document.getElementById('stage');
 const frame = document.getElementById('frame');
 const statusEl = document.getElementById('status');
+const hoverEl = document.getElementById('hover');
+const coordsEl = document.getElementById('coords');
+const onlineEl = document.getElementById('online');
 
 const board = createBoard(SIZE);
 const RGB = PALETTE.map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
@@ -52,6 +55,20 @@ function selectColor(i) {
   for (const el of paletteEl.children) {
     el.classList.toggle('selected', Number(el.dataset.color) === i);
   }
+  hoverEl.style.setProperty('--hover-color', PALETTE[i]);
+}
+
+// ---- people online ----
+
+function setOnline(count) {
+  if (count == null) {
+    onlineEl.hidden = true;
+    return;
+  }
+  onlineEl.hidden = false;
+  onlineEl.querySelector('.count').textContent = String(count);
+  onlineEl.querySelector('.label').textContent = count === 1 ? 'person here' : 'people here';
+  onlineEl.dataset.count = String(count);
 }
 
 // ---- connection ----
@@ -84,6 +101,8 @@ function connect(retryMs = 500) {
     if (msg.type === 'pixel') {
       // Anyone's pixel, ours included: the server sends each one to every page.
       if (setPixel(board, msg.x, msg.y, msg.color)) drawCell(msg.x, msg.y, msg.color);
+    } else if (msg.type === 'online') {
+      setOnline(msg.count);
     } else if (msg.type === 'rejected') {
       console.warn('placement rejected:', msg.reason);
     }
@@ -91,6 +110,7 @@ function connect(retryMs = 500) {
 
   ws.addEventListener('close', () => {
     if (socket === ws) socket = null;
+    setOnline(null); // unknown until we're back
     canvas.dataset.ready = 'false';
     setStatus('Reconnecting…');
     const next = gotBoard ? 500 : Math.min(retryMs * 2, 8000);
@@ -116,7 +136,42 @@ function applyView() {
   frame.style.transform = `translate(${view.x}px, ${view.y}px)`;
   frame.style.width = frame.style.height = `${side}px`;
   canvas.dataset.scale = view.scale.toFixed(3);
+  updateHover(); // the board moved under a still cursor
 }
+
+// ---- hover: outline the square under the cursor, show its x,y ----
+
+const { screenToBoard } = window.View;
+let pointer = null; // last mouse position, stage coordinates; null when away
+
+function updateHover() {
+  const cell = pointer && !(press && press.dragging) ? screenToBoard(view, pointer.x, pointer.y) : null;
+  const x = cell && Math.floor(cell.x);
+  const y = cell && Math.floor(cell.y);
+  if (!cell || x < 0 || y < 0 || x >= SIZE || y >= SIZE) {
+    hoverEl.hidden = true;
+    coordsEl.hidden = true;
+    return;
+  }
+  hoverEl.hidden = false;
+  hoverEl.style.transform = `translate(${view.x + x * view.scale}px, ${view.y + y * view.scale}px)`;
+  hoverEl.style.width = hoverEl.style.height = `${view.scale}px`;
+  hoverEl.dataset.cell = `${x},${y}`;
+  coordsEl.hidden = false;
+  coordsEl.textContent = `(${x}, ${y})`;
+}
+
+// Hover only makes sense for a mouse or pen; a finger has no "about to".
+stage.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'touch') return;
+  const r = stage.getBoundingClientRect();
+  pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
+  updateHover();
+});
+stage.addEventListener('pointerleave', () => {
+  pointer = null;
+  updateHover();
+});
 
 function fitToStage() {
   const { w, h } = stageSize();
@@ -155,6 +210,7 @@ stage.addEventListener('pointermove', (e) => {
   if (!press.dragging && Math.hypot(e.clientX - press.startX, e.clientY - press.startY) > DRAG_THRESHOLD) {
     press.dragging = true;
     stage.classList.add('dragging');
+    updateHover(); // hide the outline while dragging
   }
   if (press.dragging) {
     view = panBy(view, e.clientX - press.lastX, e.clientY - press.lastY);
@@ -178,6 +234,7 @@ stage.addEventListener('pointercancel', endPress);
 function endPress() {
   press = null;
   stage.classList.remove('dragging');
+  updateHover();
 }
 
 function placeAt(clientX, clientY) {

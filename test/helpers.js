@@ -10,14 +10,28 @@ function tempDbPath() {
 }
 
 // Opens a WebSocket client and queues incoming messages so tests can await them in order.
+// 'online' count messages are kept out of the queue: the latest is in
+// client.online, and waitOnline(n) waits until the count reads n.
 function connectClient(port) {
   const ws = new WebSocket(`ws://localhost:${port}/ws`);
   const queue = [];
   const waiters = [];
+  const client = { online: undefined };
+  let onlineWaiters = [];
   ws.on('message', (data, isBinary) => {
     const msg = isBinary ? { binary: Buffer.from(data) } : JSON.parse(data.toString());
+    if (msg.type === 'online') {
+      client.online = msg.count;
+      onlineWaiters = onlineWaiters.filter((w) => !w(msg.count));
+      return;
+    }
     const w = waiters.shift();
     if (w) w(msg); else queue.push(msg);
+  });
+  const waitOnline = (count, timeoutMs = 2000) => new Promise((resolve, reject) => {
+    if (client.online === count) return resolve(count);
+    const t = setTimeout(() => reject(new Error(`online count stayed ${client.online}, wanted ${count}`)), timeoutMs);
+    onlineWaiters.push((n) => { if (n !== count) return false; clearTimeout(t); resolve(n); return true; });
   });
   const next = (timeoutMs = 2000) => new Promise((resolve, reject) => {
     if (queue.length) return resolve(queue.shift());
@@ -25,7 +39,10 @@ function connectClient(port) {
     waiters.push((m) => { clearTimeout(t); resolve(m); });
   });
   const opened = new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
-  return { ws, next, opened, send: (obj) => ws.send(typeof obj === 'string' ? obj : JSON.stringify(obj)) };
+  return Object.assign(client, {
+    ws, next, opened, waitOnline,
+    send: (obj) => ws.send(typeof obj === 'string' ? obj : JSON.stringify(obj)),
+  });
 }
 
 module.exports = { tempDbPath, connectClient };

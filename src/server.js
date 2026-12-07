@@ -19,6 +19,8 @@ function send(ws, msg) {
   if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
 }
 
+const ONLINE_BATCH_MS = 100;
+
 // A client this far behind is dropped; it reconnects and gets a fresh board.
 const MAX_BUFFERED_BYTES = 1024 * 1024;
 
@@ -60,13 +62,34 @@ function startServer({ port = 3000, dbPath = DEFAULT_DB } = {}) {
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1024 });
 
+  // How many pages are connected, sent to everyone when it changes. Joins and
+  // leaves that land close together (a crowd arriving) share one message.
+  let onlineTimer = null;
+  let lastOnline = -1;
+  const scheduleOnlineCount = () => {
+    if (onlineTimer) return;
+    onlineTimer = setTimeout(() => {
+      onlineTimer = null;
+      const count = wss.clients.size;
+      if (count !== lastOnline) {
+        lastOnline = count;
+        broadcast(wss, { type: 'online', count });
+      }
+    }, ONLINE_BATCH_MS);
+    onlineTimer.unref();
+  };
+
   wss.on('connection', (ws) => {
     // Temporary per-connection id; a cookie-based id comes with cooldowns.
     ws.userId = crypto.randomUUID();
     ws.on('message', (raw, isBinary) => handleMessage(game, wss, ws, raw, isBinary));
+    ws.on('close', scheduleOnlineCount);
     // First message: the whole board, binary. Placements are synchronous, so
     // every later pixel reaches this socket after the snapshot, none missed.
     ws.send(game.snapshot());
+    // A new page needs the count even if it hasn't changed since the last send.
+    send(ws, { type: 'online', count: wss.clients.size });
+    scheduleOnlineCount();
   });
 
   server.on('close', () => store.close());

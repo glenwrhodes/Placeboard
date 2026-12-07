@@ -70,8 +70,60 @@ body {
   font: 500 14px/1.2 system-ui, sans-serif;
 }
 
-.status[hidden] {
+.status[hidden],
+.pill[hidden],
+.hover[hidden] {
   display: none;
+}
+
+/* Outline around the square under the cursor, in the selected colour, drawn
+   just outside the square so you still see what's there now. A thin dark ring
+   keeps light colours visible on a white board. Not scaled, so it stays crisp. */
+.hover {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 2px var(--hover-color, #1d1b24),
+    0 0 0 3px rgba(0, 0, 0, 0.55);
+}
+
+.pill {
+  position: absolute;
+  pointer-events: none;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(27, 30, 38, 0.88);
+  border: 1px solid var(--edge);
+  color: #e8eaf0;
+  font: 500 14px/1.2 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.online {
+  top: 16px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.online .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.2);
+}
+
+.online .count {
+  font-weight: 700;
+}
+
+.coords {
+  bottom: 16px;
+  left: 16px;
 }
 
 .palette {

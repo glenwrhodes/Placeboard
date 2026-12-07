@@ -120,7 +120,13 @@ withServerPage(async (page, { url }) => {
 
     await page.screenshot({ path: 'shots/zoom-max.png' });
     const stage = await page.locator('#stage').boundingBox();
+    // Only the board's squares are being judged, so hide the overlays (pills, hover outline).
+    const overlays = (v) => page.evaluate((v) => {
+      for (const id of ['online', 'coords', 'hover', 'status']) document.getElementById(id).style.visibility = v;
+    }, v);
+    await overlays('hidden');
     const boardOnly = await page.screenshot({ clip: { x: stage.x, y: stage.y, width: stage.width, height: stage.height } });
+    await overlays('');
     const odd = await onlyPaletteColours(page, boardOnly);
     assert.deepStrictEqual(odd, [], 'zoomed board has only exact palette colours (sharp, no blur)');
     console.log('2. zoomed-in board is sharp: every screen pixel is an exact palette colour');
