@@ -35,8 +35,11 @@ server restart as well: they're rebuilt from the saved placements.
 
 **▶ Timelapse** (top left) replays the board's whole history from a blank
 canvas: every pixel anyone ever placed, in order, at an even pace, in about
-20 seconds. Then it goes back to the live board, which kept up with new pixels
-meanwhile. **■ Back to live** stops it early.
+20 seconds at 1×. A player at the bottom has play/pause, a scrub bar you can
+drag anywhere (backwards too), speeds from ½× to 4×, and the date and time of
+the frame on screen. It stops on the last frame. **■ Back to live** or **Esc**
+returns to the live board, which kept up with new pixels meanwhile; **Space**
+pauses and plays.
 
 The outline under the cursor shows the square you're about to paint, with its
 x,y in the bottom-left corner. The top-right shows how many people are on the
@@ -120,6 +123,10 @@ Playwright and need a browser installed once with
   for 5 seconds. So a history download doesn't hold up anyone's pixels: with
   2 million placements, a request delays other visitors by about 15 ms, and
   ten at once by about 40 ms (`node tools/measure-history.js`).
+- The page keeps the replayed board plus up to 32 snapshots of it along the
+  way (4 bits a square, 16 MB for a 1024 board). Jumping anywhere restores the
+  nearest snapshot and replays at most 1/32 of the history, so with 2 million
+  placements a scrub step takes about 6 ms (`public/timeline.js`).
 - A new page connects to `/ws` and first gets the board's size and its
   visitor's cooldown (`waitMs` left, `cooldownMs` in total), then the whole
   board, packed 4 bits per square and compressed (about 2 KB for a blank
@@ -133,7 +140,7 @@ Playwright and need a browser installed once with
 | Folder | What's in it |
 | --- | --- |
 | `src/` | Server: `server.js` (HTTP + WebSocket), `game.js` (board), `store.js` (SQLite), `snapshot.js`, `walker.js` (bot lines), `stats.js` |
-| `public/` | The page: `index.html`, `style.css`, `app.js`, and `board.js` / `view.js` / `history.js`, which the server and tests share |
+| `public/` | The page: `index.html`, `style.css`, `app.js`, and `board.js` / `view.js` / `history.js` / `timeline.js`, which the server and tests share |
 | `scripts/bots.js` | `npm run bots` |
 | `test/` | `npm test` |
 | `tools/` | Browser checks and measurements for development |

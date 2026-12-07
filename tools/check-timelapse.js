@@ -1,6 +1,6 @@
 // Browser check for the timelapse: bots draw for a while, then Timelapse
-// redraws the whole canvas from blank in about 20 s and returns to the live
-// board. The bots keep drawing throughout, so the live board must come back
+// redraws the whole canvas from blank in about 20 s, stops on the last frame,
+// and Back to live returns to the live board. The bots keep drawing throughout, so the live board must come back
 // complete. Saves a filmstrip of the replay.
 // Usage: node tools/check-timelapse.js [bots] [seconds of drawing first]
 const assert = require('node:assert');
@@ -103,15 +103,18 @@ withServerPage(async (page, { url, openPage }) => {
       }
       last = n;
     }
-    await page.waitForSelector('#board[data-replay="done"]', { timeout: 10000 });
+    await page.waitForSelector('#board[data-replay="ended"]', { timeout: 10000 });
     const tookS = (Date.now() - pressed) / 1000;
     await frame(`timelapse end (${tookS.toFixed(1)}s)`);
     assert.ok(tookS > 19 && tookS < 21.5, `played in about 20 s (${tookS.toFixed(1)} s)`);
-    assert.strictEqual(await page.evaluate(() => replay.index), count, 'every placement was drawn');
+    assert.strictEqual(await page.evaluate(() => replay.timeline.index), count, 'every placement was drawn');
     assert.strictEqual(await page.evaluate(() => window.__placeSends), 0, 'a click during the replay painted nothing');
     assert.strictEqual(await canvasDiff(page, 'history'), 0, 'the last frame is exactly the board when Timelapse was pressed');
     console.log(`the replay drew all ${count} placements in ${tookS.toFixed(1)} s; its last frame is exact; a click during it sent nothing`);
 
+    await page.waitForTimeout(1000);
+    assert.strictEqual(await page.evaluate(() => document.getElementById('board').dataset.replay), 'ended', 'it waits on the last frame');
+    await page.click('#timelapse'); // Back to live
     await page.waitForFunction(() => !document.getElementById('board').dataset.replay, null, { timeout: 3000 });
     const after = await frame('back to live');
     assert.ok(after >= last, 'the live board has the pixels drawn during the replay too');

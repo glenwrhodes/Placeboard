@@ -10,11 +10,9 @@ const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const Database = require('better-sqlite3');
 const WebSocket = require('ws');
+const { prefill } = require('./prefill');
 const { chromium } = require('playwright');
-const { createWalker, botColor } = require('../src/walker');
-const { openStore } = require('../src/store');
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => {
   if (a.startsWith('--')) acc.push([a.slice(2), all[i + 1]]);
@@ -42,22 +40,6 @@ function findChromium() {
   return undefined;
 }
 
-// Fills the database with `n` placements drawn by wandering bots, like a long session.
-function prefill(dbPath, n) {
-  openStore(dbPath).close(); // creates the schema
-  const db = new Database(dbPath);
-  const insert = db.prepare('INSERT INTO placements (x, y, color, user_id, placed_at) VALUES (?, ?, ?, ?, ?)');
-  const walkers = Array.from({ length: 200 }, (_, i) => createWalker({ seed: 1000 + i, size: SIZE }));
-  const t0 = Date.now() - n * 2;
-  db.transaction(() => {
-    for (let i = 0; i < n; i++) {
-      const b = i % walkers.length;
-      const { x, y } = walkers[b].step();
-      insert.run(x, y, botColor(b), `bot-${b}`, t0 + i * 2);
-    }
-  })();
-  db.close();
-}
 
 const killTree = (p) => p && p.exitCode === null && spawnSync('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true });
 
@@ -71,7 +53,7 @@ const killTree = (p) => p && p.exitCode === null && spawnSync('taskkill', ['/pid
   try {
     if (PREFILL) {
       const t = Date.now();
-      prefill(dbPath, PREFILL);
+      prefill(dbPath, PREFILL, SIZE);
       console.log(`prefilled ${PREFILL} placements in ${Date.now() - t} ms`);
     }
 

@@ -21,11 +21,26 @@
       <button id="timelapse" class="replay-button" type="button">▶ Timelapse</button>
       <span id="replay-info" class="pill replay-info" hidden></span>
     </div>
+    <div id="player" class="player" hidden>
+      <button id="play" class="player-play" type="button" aria-label="Pause" data-state="playing">
+        <span class="icon" aria-hidden="true"></span>
+      </button>
+      <input id="scrub" class="scrub" type="range" min="0" max="0" step="1" value="0"
+        aria-label="Position in the timelapse">
+      <span id="replay-time" class="replay-time"></span>
+      <div id="speeds" class="speeds" role="group" aria-label="Speed">
+        <button type="button" data-speed="0.5">½×</button>
+        <button type="button" data-speed="1">1×</button>
+        <button type="button" data-speed="2">2×</button>
+        <button type="button" data-speed="4">4×</button>
+      </div>
+    </div>
   </main>
   <nav id="palette" class="palette" aria-label="Colours"></nav>
   <script src="board.js"></script>
   <script src="view.js"></script>
   <script src="history.js"></script>
+  <script src="timeline.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -51,10 +51,12 @@ function stopServerProcess(proc) {
   else proc.kill();
 }
 
-async function withServerPage(fn, { width = 1280, height = 800, env = {} } = {}) {
+// beforeStart(dbPath): runs before the server starts, e.g. to prefill history.
+async function withServerPage(fn, { width = 1280, height = 800, env = {}, beforeStart } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'placeboard-check-'));
   const dbPath = path.join(tmp, 'check.db');
   const url = `http://localhost:${PORT}/`;
+  if (beforeStart) await beforeStart(dbPath);
   let proc = startServerProcess(dbPath, env);
   let browser;
   const errors = [];
@@ -65,13 +67,13 @@ async function withServerPage(fn, { width = 1280, height = 800, env = {} } = {})
     stopServerProcess(proc);
     await waitFor(async () => !(await serverUp(url)), 'server to stop');
     proc = startServerProcess(dbPath, env);
-    await waitFor(() => serverUp(url), 'server to start');
+    await waitFor(() => serverUp(url), 'server to start', 300);
     restarting = false;
   };
   const expectedError = (text) => restarting && text.includes('ERR_CONNECTION_REFUSED');
 
   try {
-    await waitFor(() => serverUp(url), 'server to start');
+    await waitFor(() => serverUp(url), 'server to start', 300); // a big history takes a few seconds
     browser = await chromium.launch({ headless: true, executablePath: findChromium() });
     // Each page gets its own browser context, so it acts like a separate visitor.
     const openPage = async (size = { width, height }) => {

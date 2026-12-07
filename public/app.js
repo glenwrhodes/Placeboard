@@ -25,16 +25,19 @@ function drawCell(x, y, color) {
   ctx.fillRect(x, y, 1, 1);
 }
 
-function drawAll() {
-  const img = ctx.createImageData(board.size, board.size);
-  for (let i = 0; i < board.cells.length; i++) {
-    const [r, g, b] = RGB[board.cells[i]] || RGB[0];
-    img.data[i * 4] = r;
-    img.data[i * 4 + 1] = g;
-    img.data[i * 4 + 2] = b;
-    img.data[i * 4 + 3] = 255;
+// Each palette colour as one 32-bit RGBA pixel (little-endian: A B G R).
+const RGBA32 = RGB.map(([r, g, b]) => ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0);
+let frameImg = null; // reused: the timelapse may redraw the whole board every frame
+let frame32 = null;
+
+// Draws a whole board (the live one unless told otherwise) in one go.
+function drawAll(cells = board.cells) {
+  if (!frameImg || frameImg.width !== board.size) {
+    frameImg = ctx.createImageData(board.size, board.size);
+    frame32 = new Uint32Array(frameImg.data.buffer);
   }
-  ctx.putImageData(img, 0, 0);
+  for (let i = 0; i < cells.length; i++) frame32[i] = RGBA32[cells[i]] ?? RGBA32[0];
+  ctx.putImageData(frameImg, 0, 0);
 }
 
 // The canvas is one pixel per square; the server decides how many squares.
@@ -334,27 +337,48 @@ function placeAt(clientX, clientY) {
 }
 
 // ---- timelapse: the whole history, replayed from a blank board ----
+//
+// A player: play/pause, a scrub bar, speeds, the time of the frame on screen.
+// The replayed board lives in a Timeline (timeline.js), which can jump to any
+// point quickly thanks to board snapshots; this part only draws and handles
+// the controls. Esc or "Back to live" returns to the live board.
 
 const { decodeHistory, cellX, cellY, cellColor } = window.History;
-const REPLAY_MS = 20000; // the whole history plays in about this long...
+const { createTimeline } = window.Timeline;
+const REPLAY_MS = 20000; // at 1x the whole history plays in about this long...
 const REPLAY_MIN_MS = 2000; // ...but a short one isn't stretched past 50 a second
-const REPLAY_HOLD_MS = 1000; // the last frame stays up this long
-let replay = null; // { history, index, start, duration, raf, hold }
+const FULL_REDRAW_AT = 4000; // more changed squares than this: redraw the whole board
+
+const playerEl = document.getElementById('player');
+const playBtn = document.getElementById('play');
+const scrubEl = document.getElementById('scrub');
+const replayTimeEl = document.getElementById('replay-time');
+const speedsEl = document.getElementById('speeds');
+
+// { timeline, history, pos, playing, speed, rate, dragging, raf, last, shown }
+let replay = null;
 
 function setReplayInfo(text) {
   replayInfoEl.textContent = text;
   replayInfoEl.hidden = !text;
 }
 
+const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+
 async function startTimelapse() {
   timelapseBtn.disabled = true;
   setReplayInfo('Loading…');
   let history;
+  let timeline;
   try {
     const res = await fetch('api/history', { cache: 'no-store' });
     if (!res.ok) throw new Error(`history: HTTP ${res.status}`);
     history = decodeHistory(await res.arrayBuffer());
     if (history.size !== board.size) throw new Error('history is for another board size');
+    await new Promise(requestAnimationFrame); // let "Loading…" show
+    const t = performance.now();
+    timeline = createTimeline(history); // one pass, taking the snapshots
+    performance.measure('pb:timeline', { start: t, end: performance.now() });
   } catch (err) {
     console.error(err);
     setReplayInfo('');
@@ -362,33 +386,80 @@ async function startTimelapse() {
     return;
   }
   // Even pace: the same number of placements every frame, however bursty the
-  // real history was.
+  // real history was. rate is placements per ms at 1x.
   const duration = Math.min(REPLAY_MS, Math.max(REPLAY_MIN_MS, history.count * 20));
-  replay = { history, index: 0, start: performance.now(), duration, raf: 0, hold: 0 };
-  ctx.fillStyle = PALETTE[0];
-  ctx.fillRect(0, 0, board.size, board.size);
+  replay = {
+    timeline, history, pos: 0, playing: true, speed: 1, rate: history.count / duration,
+    dragging: false, raf: 0, last: performance.now(), shown: -1,
+  };
+  scrubEl.max = String(history.count);
+  setSpeed(1);
   stage.classList.add('replaying');
-  canvas.dataset.replay = 'playing';
+  playerEl.hidden = false;
   timelapseBtn.textContent = '■ Back to live';
   timelapseBtn.disabled = false;
-  replay.raf = requestAnimationFrame(stepReplay);
+  showAt(0, true);
+  replay.raf = requestAnimationFrame(tick);
 }
 
-function stepReplay(now) {
-  const { history } = replay;
-  const t = Math.min(1, Math.max(0, now - replay.start) / replay.duration);
-  const target = Math.round(history.count * t);
-  for (; replay.index < target; replay.index++) {
-    const v = history.cells[replay.index];
-    drawCell(cellX(v), cellY(v), cellColor(v));
-  }
-  canvas.dataset.replayIndex = String(replay.index);
-  setReplayInfo(`${replay.index.toLocaleString('en')} of ${history.count.toLocaleString('en')} pixels`);
-  if (t < 1) {
-    replay.raf = requestAnimationFrame(stepReplay);
+// Puts placement index `target` on screen: only the new squares for a small
+// step forward, the whole board for anything else.
+function showAt(target, redraw = false) {
+  const { timeline, history } = replay;
+  const r = timeline.seek(target);
+  if (redraw || r.full || r.to - r.from > FULL_REDRAW_AT) {
+    drawAll(timeline.cells);
   } else {
-    canvas.dataset.replay = 'done';
-    replay.hold = setTimeout(stopTimelapse, REPLAY_HOLD_MS);
+    for (let i = r.from; i < r.to; i++) {
+      const v = history.cells[i];
+      drawCell(cellX(v), cellY(v), cellColor(v));
+    }
+  }
+  replay.shown = timeline.index;
+}
+
+function tick(now) {
+  const dt = now - replay.last;
+  replay.last = now;
+  const { timeline } = replay;
+  if (replay.playing && !replay.dragging) {
+    replay.pos = Math.min(timeline.count, replay.pos + replay.rate * replay.speed * dt);
+    if (replay.pos >= timeline.count) replay.playing = false; // stop on the last frame
+  }
+  if (Math.floor(replay.pos) !== replay.shown) showAt(Math.floor(replay.pos));
+  renderPlayer();
+  replay.raf = requestAnimationFrame(tick);
+}
+
+function renderPlayer() {
+  const { timeline, playing } = replay;
+  const index = timeline.index;
+  const ended = !playing && index === timeline.count;
+  const state = playing ? 'playing' : ended ? 'ended' : 'paused';
+  if (playBtn.dataset.state !== state) {
+    playBtn.dataset.state = state;
+    playBtn.setAttribute('aria-label', playing ? 'Pause' : ended ? 'Play again' : 'Play');
+  }
+  if (!replay.dragging) scrubEl.value = String(index);
+  scrubEl.style.setProperty('--progress', `${timeline.count ? (index / timeline.count) * 100 : 100}%`);
+  replayTimeEl.textContent = timeline.count ? timeFormat.format(timeline.timeAt()) : 'Nothing placed yet';
+  setReplayInfo(`${index.toLocaleString('en')} of ${timeline.count.toLocaleString('en')} pixels`);
+  canvas.dataset.replay = state;
+  canvas.dataset.replayIndex = String(index);
+}
+
+function togglePlay() {
+  if (!replay) return;
+  if (!replay.playing && replay.timeline.index === replay.timeline.count) replay.pos = 0; // play again
+  replay.playing = !replay.playing;
+  renderPlayer();
+}
+
+function setSpeed(speed) {
+  if (replay) replay.speed = speed;
+  for (const b of speedsEl.querySelectorAll('button')) {
+    b.classList.toggle('selected', Number(b.dataset.speed) === speed);
+    b.setAttribute('aria-pressed', String(Number(b.dataset.speed) === speed));
   }
 }
 
@@ -396,19 +467,57 @@ function stepReplay(now) {
 function stopTimelapse() {
   if (!replay) return;
   cancelAnimationFrame(replay.raf);
-  clearTimeout(replay.hold);
   replay = null;
   drawAll();
   stage.classList.remove('replaying');
+  playerEl.hidden = true;
   delete canvas.dataset.replay;
+  delete canvas.dataset.replayIndex;
   timelapseBtn.textContent = '▶ Timelapse';
   setReplayInfo('');
   updateHover();
 }
 
 timelapseBtn.addEventListener('click', () => (replay ? stopTimelapse() : startTimelapse()));
-// The button sits on the stage: keep its presses from becoming board clicks or drags.
-timelapseBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+playBtn.addEventListener('click', togglePlay);
+speedsEl.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-speed]');
+  if (b) setSpeed(Number(b.dataset.speed));
+});
+
+// Scrubbing: the board follows the bar while it's held; playback (if on)
+// carries on from wherever it's let go.
+scrubEl.addEventListener('pointerdown', () => { if (replay) replay.dragging = true; });
+scrubEl.addEventListener('input', () => {
+  if (!replay) return;
+  const t = performance.now();
+  replay.pos = Number(scrubEl.value);
+  showAt(replay.pos);
+  performance.measure('pb:seek', { start: t, end: performance.now() });
+  renderPlayer();
+});
+const endDrag = () => {
+  if (!replay) return;
+  replay.dragging = false;
+  replay.last = performance.now();
+};
+window.addEventListener('pointerup', endDrag); // the bar doesn't always get it
+scrubEl.addEventListener('pointercancel', endDrag);
+scrubEl.addEventListener('change', endDrag); // keyboard on the bar
+
+document.addEventListener('keydown', (e) => {
+  if (!replay) return;
+  if (e.key === 'Escape') {
+    stopTimelapse();
+  } else if (e.key === ' ' && e.target !== scrubEl) {
+    e.preventDefault(); // not also a click on a focused button
+    togglePlay();
+  }
+});
+
+// The controls sit on the stage: keep their presses from becoming board
+// clicks or drags.
+for (const el of [timelapseBtn, playerEl]) el.addEventListener('pointerdown', (e) => e.stopPropagation());
 
 buildPalette();
 setBoardSize(SIZE);

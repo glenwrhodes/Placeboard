@@ -12,10 +12,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { Worker, isMainThread, parentPort } = require('node:worker_threads');
-const Database = require('better-sqlite3');
 const WebSocket = require('ws');
-const { openStore } = require('../src/store');
-const { createWalker, botColor } = require('../src/walker');
+const { prefill } = require('./prefill');
 
 const args = Object.fromEntries(process.argv.slice(2).join(' ').split('--').filter(Boolean).map((a) => a.trim().split(/\s+/)));
 const PREFILL = Number(args.prefill || 2_000_000);
@@ -23,21 +21,6 @@ const CROWD = Number(args.crowd || 10);
 const SIZE = 1024;
 const PORT = 3124;
 
-function prefill(dbPath, n) {
-  openStore(dbPath).close(); // creates the schema
-  const db = new Database(dbPath);
-  const insert = db.prepare('INSERT INTO placements (x, y, color, user_id, placed_at) VALUES (?, ?, ?, ?, ?)');
-  const walkers = Array.from({ length: 200 }, (_, i) => createWalker({ seed: 1000 + i, size: SIZE }));
-  const t0 = Date.now() - n * 2;
-  db.transaction(() => {
-    for (let i = 0; i < n; i++) {
-      const b = i % walkers.length;
-      const { x, y } = walkers[b].step();
-      insert.run(x, y, botColor(b), `bot-${b}`, t0 + i * 2);
-    }
-  })();
-  db.close();
-}
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const ms = (n) => `${Math.round(n)} ms`;
@@ -100,7 +83,7 @@ else (async () => {
   let probe;
   try {
     let t = Date.now();
-    prefill(dbPath, PREFILL);
+    prefill(dbPath, PREFILL, SIZE);
     console.log(`prefilled ${PREFILL.toLocaleString('en')} placements in ${ms(Date.now() - t)}`);
 
     t = Date.now();

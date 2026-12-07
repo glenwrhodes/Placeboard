@@ -190,9 +190,142 @@ body {
   position: static;
 }
 
-/* During a timelapse the board is for watching: no outline, no painting. */
-.stage.replaying .hover {
+/* During a timelapse the board is for watching: no outline, no painting,
+   and the player takes the bottom of the screen. */
+.stage.replaying .hover,
+.stage.replaying .coords,
+.stage.replaying .cooldown {
   visibility: hidden;
+}
+
+/* The timelapse player, bottom centre: play/pause, scrub bar, time, speeds. */
+.player {
+  position: absolute;
+  bottom: 16px;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: min(820px, calc(100% - 32px));
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: rgba(27, 30, 38, 0.94);
+  border: 1px solid var(--edge);
+  color: #e8eaf0;
+  font: 500 14px/1.2 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+.player[hidden] {
+  display: none;
+}
+
+.player button {
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.player button:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.player-play {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+}
+
+/* Play, pause and play-again icons drawn with borders: no font needed. */
+.player-play .icon {
+  display: block;
+  box-sizing: border-box;
+}
+
+.player-play[data-state="playing"] .icon {
+  width: 12px;
+  height: 14px;
+  border-left: 4px solid currentColor;
+  border-right: 4px solid currentColor;
+}
+
+.player-play[data-state="paused"] .icon,
+.player-play[data-state="ended"] .icon {
+  width: 0;
+  height: 0;
+  margin-left: 3px;
+  border-top: 8px solid transparent;
+  border-bottom: 8px solid transparent;
+  border-left: 13px solid currentColor;
+}
+
+.player-play[data-state="ended"] {
+  color: #4ade80;
+}
+
+.scrub {
+  flex: 1;
+  min-width: 80px;
+  margin: 0;
+  height: 6px;
+  appearance: none;
+  border-radius: 3px;
+  background: linear-gradient(to right, #4fb6f0 var(--progress, 0%), #3a3f4b var(--progress, 0%));
+  cursor: pointer;
+}
+
+.scrub::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #4fb6f0;
+}
+
+.scrub::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #4fb6f0;
+}
+
+.replay-time {
+  flex: none;
+  min-width: 11.5em;
+  text-align: center;
+  color: #c9ccd6;
+}
+
+.speeds {
+  flex: none;
+  display: flex;
+  gap: 2px;
+}
+
+.speeds button {
+  padding: 4px 8px;
+  color: #9aa0ad;
+}
+
+.speeds button.selected {
+  color: #ffffff;
+  background: rgba(79, 182, 240, 0.25);
+  border-color: rgba(79, 182, 240, 0.6);
+}
+
+@media (max-width: 640px) {
+  .replay-time { display: none; }
 }
 
 .stage.replaying #board {
