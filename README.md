@@ -41,6 +41,13 @@ the frame on screen. It stops on the last frame. **■ Back to live** or **Esc**
 returns to the live board, which kept up with new pixels meanwhile; **Space**
 pauses and plays.
 
+**Heatmap** (next to it) is a debug view: each square coloured by how many
+times it has been painted, from near-black (never) through purple and orange
+to pale yellow (the busiest square), on a log scale so a few very busy squares
+don't wash out the rest. It shows where the crowd fought over the canvas. New
+pixels keep adding to it while it's on, the x,y pill shows the count under the
+cursor, and clicks don't paint. Click it again or press **Esc** to go back.
+
 The outline under the cursor shows the square you're about to paint, with its
 x,y in the bottom-left corner. The top-right shows how many people are on the
 board right now.
@@ -140,7 +147,7 @@ Playwright and need a browser installed once with
 | Folder | What's in it |
 | --- | --- |
 | `src/` | Server: `server.js` (HTTP + WebSocket), `game.js` (board), `store.js` (SQLite), `snapshot.js`, `walker.js` (bot lines), `stats.js` |
-| `public/` | The page: `index.html`, `style.css`, `app.js`, and `board.js` / `view.js` / `history.js` / `timeline.js`, which the server and tests share |
+| `public/` | The page: `index.html`, `style.css`, `app.js`, and `board.js` / `view.js` / `history.js` / `timeline.js` / `heatmap.js`, which the server and tests share |
 | `scripts/bots.js` | `npm run bots` |
 | `test/` | `npm test` |
 | `tools/` | Browser checks and measurements for development |

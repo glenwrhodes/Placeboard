@@ -190,6 +190,51 @@ body {
   position: static;
 }
 
+.replay-button.on {
+  color: #ffffff;
+  background: rgba(241, 113, 31, 0.3);
+  border-color: rgba(241, 113, 31, 0.8);
+}
+
+/* Heatmap: the legend takes the bottom centre, where the cooldown pill was,
+   and the outline is white so it shows on the dark board. */
+.stage.heatmap .cooldown {
+  visibility: hidden;
+}
+
+.stage.heatmap .hover {
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 3px rgba(0, 0, 0, 0.55);
+}
+
+.heat-legend {
+  bottom: 16px;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: fit-content;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.heat-legend .ramp {
+  width: 160px;
+  height: 10px;
+  border-radius: 5px;
+  /* set from Heatmap.RAMP by app.js, so it always matches the board */
+}
+
+.heat-legend .lo,
+.heat-legend .hi {
+  font-weight: 700;
+}
+
+.heat-legend .hot {
+  color: #9aa0ad;
+  padding-left: 4px;
+  border-left: 1px solid var(--edge);
+}
+
 /* During a timelapse the board is for watching: no outline, no painting,
    and the player takes the bottom of the screen. */
 .stage.replaying .hover,

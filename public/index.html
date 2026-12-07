@@ -19,7 +19,12 @@
     <div id="cooldown" class="pill cooldown" role="status" hidden></div>
     <div class="replay-bar">
       <button id="timelapse" class="replay-button" type="button">▶ Timelapse</button>
+      <button id="heatmap" class="replay-button" type="button" aria-pressed="false">Heatmap</button>
       <span id="replay-info" class="pill replay-info" hidden></span>
+    </div>
+    <div id="heat-legend" class="pill heat-legend" hidden>
+      <span>Painted</span><span class="lo">1×</span><span class="ramp"></span><span class="hi"></span>
+      <span class="hot"></span>
     </div>
     <div id="player" class="player" hidden>
       <button id="play" class="player-play" type="button" aria-label="Pause" data-state="playing">
@@ -41,6 +46,7 @@
   <script src="view.js"></script>
   <script src="history.js"></script>
   <script src="timeline.js"></script>
+  <script src="heatmap.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

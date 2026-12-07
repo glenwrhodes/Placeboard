@@ -12,6 +12,8 @@ const onlineEl = document.getElementById('online');
 const cooldownEl = document.getElementById('cooldown');
 const timelapseBtn = document.getElementById('timelapse');
 const replayInfoEl = document.getElementById('replay-info');
+const heatmapBtn = document.getElementById('heatmap');
+const heatLegendEl = document.getElementById('heat-legend');
 
 let board = createBoard(SIZE); // replaced when the server tells us its size
 const RGB = PALETTE.map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
@@ -30,13 +32,19 @@ const RGBA32 = RGB.map(([r, g, b]) => ((255 << 24) | (b << 16) | (g << 8) | r) >
 let frameImg = null; // reused: the timelapse may redraw the whole board every frame
 let frame32 = null;
 
-// Draws a whole board (the live one unless told otherwise) in one go.
-function drawAll(cells = board.cells) {
+// The reused whole-board image, one 32-bit pixel per square.
+function frameBuffer() {
   if (!frameImg || frameImg.width !== board.size) {
     frameImg = ctx.createImageData(board.size, board.size);
     frame32 = new Uint32Array(frameImg.data.buffer);
   }
-  for (let i = 0; i < cells.length; i++) frame32[i] = RGBA32[cells[i]] ?? RGBA32[0];
+  return frame32;
+}
+
+// Draws a whole board (the live one unless told otherwise) in one go.
+function drawAll(cells = board.cells) {
+  const px = frameBuffer();
+  for (let i = 0; i < cells.length; i++) px[i] = RGBA32[cells[i]] ?? RGBA32[0];
   ctx.putImageData(frameImg, 0, 0);
 }
 
@@ -158,7 +166,7 @@ function connect(retryMs = 500) {
       performance.mark('pb:board-received');
       const cells = await decodeBoard(data, board.size);
       board.cells.set(cells);
-      if (!replay) drawAll(); // during a timelapse, the live board waits off screen
+      if (!replay && !heat) drawAll(); // during a timelapse or heatmap, the live board waits off screen
       performance.measure('pb:draw-all', 'pb:board-received');
       gotBoard = true;
       socket = ws;
@@ -173,7 +181,9 @@ function connect(retryMs = 500) {
       // Everyone's new pixels, ours included, batched: x, y, color, x, y, color, ...
       const p = msg.p;
       for (let i = 0; i + 2 < p.length; i += 3) {
-        if (setPixel(board, p[i], p[i + 1], p[i + 2]) && !replay) drawCell(p[i], p[i + 1], p[i + 2]);
+        if (!setPixel(board, p[i], p[i + 1], p[i + 2])) continue;
+        if (heat) heatPixel(p[i], p[i + 1]);
+        else if (!replay) drawCell(p[i], p[i + 1], p[i + 2]);
       }
     } else if (msg.type === 'online') {
       setOnline(msg.count);
@@ -248,7 +258,9 @@ function updateHover() {
   hoverEl.style.width = hoverEl.style.height = `${view.scale}px`;
   hoverEl.dataset.cell = `${x},${y}`;
   coordsEl.hidden = false;
-  coordsEl.textContent = `(${x}, ${y})`;
+  coordsEl.textContent = heat
+    ? `(${x}, ${y}) · painted ${heat.counts[y * board.size + x]}×`
+    : `(${x}, ${y})`;
 }
 
 // Hover only makes sense for a mouse or pen; a finger has no "about to".
@@ -328,7 +340,7 @@ function endPress() {
 }
 
 function placeAt(clientX, clientY) {
-  if (!socket || replay) return;
+  if (!socket || replay || heat) return;
   if (isWaiting()) return nudgeCooldown();
   const cell = screenToCell(canvas.getBoundingClientRect(), clientX, clientY, board.size);
   if (!cell) return;
@@ -366,6 +378,7 @@ function setReplayInfo(text) {
 const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 
 async function startTimelapse() {
+  if (heat) stopHeatmap();
   timelapseBtn.disabled = true;
   setReplayInfo('Loading…');
   let history;
@@ -506,6 +519,7 @@ scrubEl.addEventListener('pointercancel', endDrag);
 scrubEl.addEventListener('change', endDrag); // keyboard on the bar
 
 document.addEventListener('keydown', (e) => {
+  if (heat && e.key === 'Escape') return stopHeatmap();
   if (!replay) return;
   if (e.key === 'Escape') {
     stopTimelapse();
@@ -518,6 +532,106 @@ document.addEventListener('keydown', (e) => {
 // The controls sit on the stage: keep their presses from becoming board
 // clicks or drags.
 for (const el of [timelapseBtn, playerEl]) el.addEventListener('pointerdown', (e) => e.stopPropagation());
+
+// ---- heatmap: how many times each square has been painted ----
+//
+// A debug view, counted from the same history as the timelapse. While it's
+// on, new pixels add to the counts as they arrive. The history may be a few
+// seconds old (the server reuses it briefly), so the very latest pixels can
+// be missing from the counts.
+
+const { countPaints, heatColors, hottest, midCount, RAMP } = window.Heatmap;
+const HEAT_RESCALE_MS = 500; // a new busiest square redraws the scale at most this often
+
+let heat = null; // { counts, max, hot, rgba32, css, rescaleTimer }
+
+heatLegendEl.querySelector('.ramp').style.background =
+  `linear-gradient(to right, ${RAMP.map(([t, hex]) => `${hex} ${t * 100}%`).join(', ')})`;
+
+async function startHeatmap() {
+  if (replay) stopTimelapse();
+  heatmapBtn.disabled = true;
+  let counts;
+  try {
+    const t0 = performance.now();
+    const res = await fetch('api/history', { cache: 'no-store' });
+    if (!res.ok) throw new Error(`history: HTTP ${res.status}`);
+    const buf = await res.arrayBuffer();
+    const t1 = performance.now();
+    const history = decodeHistory(buf);
+    if (history.size !== board.size) throw new Error('history is for another board size');
+    const t2 = performance.now();
+    counts = countPaints(history, board.size);
+    performance.measure('pb:heat-download', { start: t0, end: t1 });
+    performance.measure('pb:heat-decode', { start: t1, end: t2 });
+    performance.measure('pb:heat-count', { start: t2, end: performance.now() });
+  } catch (err) {
+    console.error(err);
+    heatmapBtn.disabled = false;
+    return;
+  }
+  const { index, count } = hottest(counts);
+  heat = { counts, max: count, hot: index, rgba32: null, css: null, rescaleTimer: 0 };
+  const t3 = performance.now();
+  rescaleHeat();
+  performance.measure('pb:heat-draw', { start: t3, end: performance.now() });
+  stage.classList.add('heatmap');
+  heatmapBtn.classList.add('on');
+  heatmapBtn.setAttribute('aria-pressed', 'true');
+  heatmapBtn.disabled = false;
+  canvas.dataset.heatmap = 'on';
+  updateHover();
+}
+
+// Colours for every count up to the busiest square's, then the whole board.
+function rescaleHeat() {
+  const colors = heatColors(Math.max(1, heat.max));
+  heat.rgba32 = colors.map(([r, g, b]) => ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0);
+  heat.css = colors.map(([r, g, b]) => `rgb(${r},${g},${b})`);
+  const px = frameBuffer();
+  const { counts, rgba32 } = heat;
+  for (let i = 0; i < counts.length; i++) px[i] = rgba32[counts[i]];
+  ctx.putImageData(frameImg, 0, 0);
+  heatLegendEl.querySelector('.hi').textContent = `${heat.max}×`;
+  heatLegendEl.querySelector('.hot').textContent =
+    `busiest (${heat.hot % board.size}, ${Math.floor(heat.hot / board.size)})`;
+  heatLegendEl.hidden = false;
+  heatLegendEl.title = `Log scale: ${midCount(heat.max)}× is halfway along`;
+  canvas.dataset.heatMax = String(heat.max);
+}
+
+// A live pixel while the heatmap is on: one more paint for that square.
+function heatPixel(x, y) {
+  const i = y * board.size + x;
+  const c = ++heat.counts[i];
+  if (c > heat.max) {
+    // A new busiest square: the whole scale shifts, so redraw it (not too often).
+    heat.max = c;
+    heat.hot = i;
+    if (!heat.rescaleTimer) {
+      heat.rescaleTimer = setTimeout(() => { if (heat) { heat.rescaleTimer = 0; rescaleHeat(); } }, HEAT_RESCALE_MS);
+    }
+  }
+  ctx.fillStyle = heat.css[Math.min(c, heat.css.length - 1)];
+  ctx.fillRect(x, y, 1, 1);
+}
+
+function stopHeatmap() {
+  if (!heat) return;
+  clearTimeout(heat.rescaleTimer);
+  heat = null;
+  drawAll();
+  stage.classList.remove('heatmap');
+  heatmapBtn.classList.remove('on');
+  heatmapBtn.setAttribute('aria-pressed', 'false');
+  heatLegendEl.hidden = true;
+  delete canvas.dataset.heatmap;
+  delete canvas.dataset.heatMax;
+  updateHover();
+}
+
+heatmapBtn.addEventListener('click', () => (heat ? stopHeatmap() : startHeatmap()));
+heatmapBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
 
 buildPalette();
 setBoardSize(SIZE);
