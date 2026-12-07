@@ -27,19 +27,19 @@ function openStore(dbPath) {
   const insert = db.prepare(
     'INSERT INTO placements (x, y, color, user_id, placed_at) VALUES (?, ?, ?, ?, ?)'
   );
-  const all = db.prepare('SELECT id, x, y, color FROM placements ORDER BY id');
+  // Rows as arrays (raw), which is faster to read 2 million of at start-up.
+  const all = db.prepare('SELECT x, y, color, placed_at FROM placements ORDER BY id').raw();
   const count = db.prepare('SELECT COUNT(*) AS n FROM placements');
   const newestFirst = db.prepare('SELECT user_id, placed_at FROM placements ORDER BY id DESC');
-  const timeline = db.prepare('SELECT x, y, color, placed_at FROM placements ORDER BY id').raw();
 
   return {
     // Returns the new placement's id.
     addPlacement({ x, y, color, userId, placedAt }) {
       return Number(insert.run(x, y, color, userId, placedAt).lastInsertRowid);
     },
-    // Calls fn({ id, x, y, color }) for every placement, oldest first.
+    // Calls fn(x, y, color, placedAt) for every placement, oldest first.
     eachPlacement(fn) {
-      for (const row of all.iterate()) fn(row);
+      for (const [x, y, color, placedAt] of all.iterate()) fn(x, y, color, placedAt);
     },
     // Each user's latest placement at or after `since` (ms), as
     // [[userId, placedAt], ...]. Reads backwards from the newest row and stops
@@ -52,11 +52,6 @@ function openStore(dbPath) {
         if (!latest.has(userId)) latest.set(userId, placedAt);
       }
       return [...latest];
-    },
-    // Calls fn(x, y, color, placedAt) for every placement, oldest first
-    // (for the timelapse; rows come back as arrays, which is faster).
-    eachTimedPlacement(fn) {
-      for (const [x, y, color, placedAt] of timeline.iterate()) fn(x, y, color, placedAt);
     },
     countPlacements() {
       return count.get().n;

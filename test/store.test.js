@@ -9,10 +9,10 @@ test('placements are stored and read back oldest first', () => {
   const b = store.addPlacement({ x: 4, y: 5, color: 6, userId: 'u2', placedAt: 2000 });
   assert.ok(b > a);
   const rows = [];
-  store.eachPlacement((r) => rows.push(r));
+  store.eachPlacement((...r) => rows.push(r));
   assert.deepStrictEqual(rows, [
-    { id: a, x: 1, y: 2, color: 3 },
-    { id: b, x: 4, y: 5, color: 6 },
+    [1, 2, 3, 1000],
+    [4, 5, 6, 2000],
   ]);
   assert.strictEqual(store.countPlacements(), 2);
   store.close();

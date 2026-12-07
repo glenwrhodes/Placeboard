@@ -102,7 +102,8 @@ be running. The same tests run on GitHub Actions on every push
 (`.github/workflows/ci.yml`).
 
 The `tools/` folder has browser checks for development (`check-*.js`, plus
-`measure.js` for load measurements). They drive headless Chromium with
+`measure.js` for load measurements and `measure-history.js` for what a
+timelapse download costs everyone else). They drive headless Chromium with
 Playwright and need a browser installed once with
 `npx playwright install chromium`.
 
@@ -113,7 +114,12 @@ Playwright and need a browser installed once with
   then keeps the board in memory.
 - `GET /api/history` is every placement, oldest first, for the timelapse:
   4 bytes per square (x, y, colour) and 4 for its time, gzipped. The format is
-  in `public/history.js`, which the page and the tests share.
+  in `public/history.js`, which the page and the tests share. The server keeps
+  it in memory (8 bytes a placement, filled by the same start-up pass that
+  rebuilds the board), gzips it on a background thread, and reuses the result
+  for 5 seconds. So a history download doesn't hold up anyone's pixels: with
+  2 million placements, a request delays other visitors by about 15 ms, and
+  ten at once by about 40 ms (`node tools/measure-history.js`).
 - A new page connects to `/ws` and first gets the board's size and its
   visitor's cooldown (`waitMs` left, `cooldownMs` in total), then the whole
   board, packed 4 bits per square and compressed (about 2 KB for a blank

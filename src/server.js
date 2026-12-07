@@ -5,9 +5,11 @@ const express = require('express');
 const { WebSocketServer } = require('ws');
 const { openStore } = require('./store');
 const { createGame } = require('./game');
+const { promisify } = require('node:util');
 const zlib = require('node:zlib');
+
+const gzip = promisify(zlib.gzip);
 const Board = require('../public/board');
-const { encodeHistory } = require('../public/history');
 const { createStats } = require('./stats');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -97,10 +99,41 @@ function handleMessage({ game, stats, queuePixel }, ws, raw, isBinary) {
   queuePixel(result.placement);
 }
 
+// A gzipped history reused this long, however many pixels came since: the
+// timelapse ends by going back to the live board anyway. So a crowd pressing
+// Timelapse costs one compression every few seconds, not one each.
+const HISTORY_REUSE_MS = 5000;
+
+// Returns historyGzip(): a promise of the gzipped history. The copy out of the
+// log is ~10 ms on the main thread; the gzip itself (~600 ms for 2 million
+// placements) runs on libuv's thread pool, so pixels keep flowing meanwhile.
+// Requests that arrive during a compression share its result.
+function createHistoryGzip(log, reuseMs = HISTORY_REUSE_MS) {
+  let cached = null; // { count, at, body }
+  let pending = null;
+  return function historyGzip() {
+    if (cached && (cached.count === log.count || Date.now() - cached.at < reuseMs)) {
+      return Promise.resolve(cached.body);
+    }
+    if (!pending) {
+      const count = log.count;
+      pending = gzip(log.encode(), { level: 1 })
+        .then((body) => {
+          cached = { count, at: Date.now(), body };
+          return body;
+        })
+        .finally(() => { pending = null; });
+    }
+    return pending;
+  };
+}
+
 // Starts HTTP + WebSocket on one port. port 0 picks a free port (tests).
 // cooldownSeconds: wait between one visitor's pixels; 0 turns it off.
+// historyReuseMs: how long a gzipped history is reused (tests set 0).
 function startServer({
   port = 3000, dbPath = DEFAULT_DB, size = Board.SIZE, withStats = false, cooldownSeconds = COOLDOWN_SECONDS,
+  historyReuseMs = HISTORY_REUSE_MS,
 } = {}) {
   if (!Number.isInteger(size) || size < 16 || size > 4096) throw new Error(`board size must be 16 to 4096, got ${size}`);
   if (!(cooldownSeconds >= 0 && cooldownSeconds <= 86400)) {
@@ -123,14 +156,18 @@ function startServer({
 
   // Every placement so far, for the timelapse (format in public/history.js),
   // gzipped so browsers and fetch() unpack it on their own.
-  app.get('/api/history', (req, res) => {
-    const xs = [], ys = [], colors = [], times = [];
-    store.eachTimedPlacement((x, y, color, placedAt) => {
-      xs.push(x); ys.push(y); colors.push(color); times.push(placedAt);
+  const historyGzip = createHistoryGzip(game.history, historyReuseMs);
+  app.get('/api/history', async (req, res) => {
+    const body = await historyGzip();
+    res.set({
+      'Content-Type': 'application/octet-stream',
+      'Content-Encoding': 'gzip',
+      'Content-Length': String(body.length),
+      'Cache-Control': 'no-store',
     });
-    const body = zlib.gzipSync(encodeHistory({ size, xs, ys, colors, times }), { level: 1 });
-    res.set({ 'Content-Type': 'application/octet-stream', 'Content-Encoding': 'gzip', 'Cache-Control': 'no-store' });
-    res.send(body);
+    // end(), not send(): send() hashes the whole body for an ETag, ~15 ms of
+    // the main thread per request for 7 MB, and no-store makes it useless.
+    res.end(body);
   });
 
   // How many pages are connected, sent to everyone when it changes. Joins and
