@@ -1,0 +1,48 @@
+const { test } = require('node:test');
+const assert = require('node:assert');
+const Board = require('../public/board');
+
+test('palette has 16 distinct hex colours with white as blank', () => {
+  assert.strictEqual(Board.PALETTE.length, 16);
+  assert.strictEqual(new Set(Board.PALETTE).size, 16);
+  for (const c of Board.PALETTE) assert.match(c, /^#[0-9a-f]{6}$/);
+  assert.strictEqual(Board.PALETTE[0], '#ffffff');
+});
+
+test('new board is 256x256 and blank', () => {
+  const b = Board.createBoard();
+  assert.strictEqual(b.size, 256);
+  assert.strictEqual(b.cells.length, 256 * 256);
+  assert.ok(b.cells.every((c) => c === 0));
+});
+
+test('setPixel stores a colour that getPixel reads back', () => {
+  const b = Board.createBoard();
+  assert.strictEqual(Board.setPixel(b, 10, 20, 4), true);
+  assert.strictEqual(Board.getPixel(b, 10, 20), 4);
+  assert.strictEqual(Board.getPixel(b, 20, 10), 0, 'x and y are not swapped');
+  assert.strictEqual(Board.setPixel(b, 255, 255, 15), true);
+  assert.strictEqual(Board.getPixel(b, 255, 255), 15);
+});
+
+test('setPixel rejects cells off the board and bad colours', () => {
+  const b = Board.createBoard();
+  for (const [x, y] of [[-1, 0], [0, -1], [256, 0], [0, 256], [1.5, 2], ['3', 4], [NaN, 0]]) {
+    assert.strictEqual(Board.setPixel(b, x, y, 1), false, `cell ${x},${y}`);
+  }
+  for (const c of [-1, 16, 2.5, '3', null]) {
+    assert.strictEqual(Board.setPixel(b, 0, 0, c), false, `colour ${c}`);
+  }
+  assert.ok(b.cells.every((c) => c === 0), 'nothing was written');
+});
+
+test('screenToCell maps a scaled-up board back to cells', () => {
+  // Board shown at 512x512 on screen, starting at (100, 50): each cell is 2px.
+  const rect = { left: 100, top: 50, width: 512, height: 512 };
+  assert.deepStrictEqual(Board.screenToCell(rect, 100, 50), { x: 0, y: 0 });
+  assert.deepStrictEqual(Board.screenToCell(rect, 101.9, 51.9), { x: 0, y: 0 });
+  assert.deepStrictEqual(Board.screenToCell(rect, 102, 52), { x: 1, y: 1 });
+  assert.deepStrictEqual(Board.screenToCell(rect, 611.9, 561.9), { x: 255, y: 255 });
+  assert.strictEqual(Board.screenToCell(rect, 99, 60), null);
+  assert.strictEqual(Board.screenToCell(rect, 612, 60), null);
+});

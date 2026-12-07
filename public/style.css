@@ -1,20 +1,72 @@
+:root {
+  --bg: #111318;
+  --panel: #1b1e26;
+  --edge: #2a2e38;
+  --bar-h: 76px;
+}
+
 html, body {
   margin: 0;
   height: 100%;
-  background: #111318;
+  background: var(--bg);
   overflow: hidden;
 }
 
 body {
+  display: flex;
+  flex-direction: column;
+}
+
+.stage {
+  flex: 1;
+  min-height: 0;
   display: grid;
   place-items: center;
 }
 
 #board {
-  /* The board is 256x256 real pixels, scaled up to fill most of the window. */
-  width: min(92vw, 92vh);
-  height: min(92vw, 92vh);
+  /* 256x256 real pixels, scaled up to fill the space above the palette. */
+  width: min(92vw, calc(100vh - var(--bar-h) - 40px));
+  height: min(92vw, calc(100vh - var(--bar-h) - 40px));
   image-rendering: pixelated;
   image-rendering: crisp-edges;
-  box-shadow: 0 0 0 1px #2a2e38, 0 20px 60px rgba(0, 0, 0, 0.6);
+  cursor: crosshair;
+  box-shadow: 0 0 0 1px var(--edge), 0 20px 60px rgba(0, 0, 0, 0.6);
+}
+
+.palette {
+  height: var(--bar-h);
+  flex: none;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  background: var(--panel);
+  border-top: 1px solid var(--edge);
+}
+
+.swatch {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 2px solid rgba(255, 255, 255, 0.15);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: transform 80ms ease;
+}
+
+.swatch:hover {
+  transform: translateY(-2px);
+}
+
+.swatch.selected {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 3px var(--panel), 0 0 0 5px #ffffff;
+  transform: translateY(-3px);
+}
+
+@media (max-width: 720px) {
+  .swatch { width: 26px; height: 26px; border-radius: 4px; }
+  .palette { gap: 4px; }
 }
