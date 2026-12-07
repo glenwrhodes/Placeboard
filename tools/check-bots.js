@@ -5,6 +5,7 @@
 const assert = require('node:assert');
 const { spawn, spawnSync } = require('node:child_process');
 const WebSocket = require('ws');
+const { decodeSnapshot } = require('../src/snapshot');
 const { withServerPage, ensureDir } = require('./browser');
 const { waitForBoard } = require('./paint-helpers');
 
@@ -15,7 +16,7 @@ const SIZE = { width: 900, height: 760 };
 
 // Pixels on the page's canvas that aren't white.
 const paintedOnPage = (page) => page.evaluate(() => {
-  const d = document.getElementById('board').getContext('2d').getImageData(0, 0, 256, 256).data;
+  const d = document.getElementById('board').getContext('2d').getImageData(0, 0, board.size, board.size).data;
   let n = 0;
   for (let i = 0; i < d.length; i += 4) if (d[i] !== 255 || d[i + 1] !== 255 || d[i + 2] !== 255) n++;
   return n;
@@ -24,7 +25,12 @@ const paintedOnPage = (page) => page.evaluate(() => {
 // The server's board, fetched the way a new visitor gets it.
 const serverBoard = (port) => new Promise((resolve, reject) => {
   const ws = new WebSocket(`ws://localhost:${port}/ws`);
-  ws.once('message', (data) => { resolve(Buffer.from(data)); ws.close(); });
+  let size;
+  ws.on('message', (data, isBinary) => {
+    if (!isBinary) { const m = JSON.parse(data); if (m.type === 'board') size = m.size; return; }
+    resolve(Buffer.from(decodeSnapshot(Buffer.from(data), size)));
+    ws.close();
+  });
   ws.once('error', reject);
 });
 

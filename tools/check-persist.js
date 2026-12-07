@@ -25,4 +25,4 @@ withServerPage(async (page, { restartServer }) => {
   await page.screenshot({ path: 'shots/persist-after-restart.png' });
   console.log('3. restarted the server and reloaded: all pixels still there');
   assert.strictEqual(await page.locator('#status').isHidden(), true, 'no status pill once connected');
-});
+}, { env: { BOARD_SIZE: '256' } }); // painting checks don't need the giant board

@@ -13,6 +13,8 @@ const HEART = [
 ];
 const COLOR = { X: 3, R: 4 }; // black outline, red fill
 
+const boardSize = (page) => page.evaluate(() => board.size);
+
 async function waitForBoard(page) {
   await page.waitForSelector('#board[data-ready="true"]', { timeout: 5000 });
 }
@@ -22,7 +24,8 @@ async function waitForBoard(page) {
 async function paintHeart(page, ox = 124, oy = 124) {
   const swatches = page.locator('#palette .swatch');
   const rect = await page.locator('#board').boundingBox();
-  const cellPx = rect.width / 256;
+  const size = await boardSize(page);
+  const cellPx = rect.width / size;
   const clickCell = (x, y) =>
     page.mouse.click(rect.x + (x + 0.5) * cellPx, rect.y + (y + 0.5) * cellPx);
 
@@ -39,7 +42,7 @@ async function paintHeart(page, ox = 124, oy = 124) {
   }
   await swatches.nth(11).click();
   await clickCell(0, 0); expected.push([0, 0, 11]);
-  await clickCell(255, 255); expected.push([255, 255, 11]);
+  await clickCell(size - 1, size - 1); expected.push([size - 1, size - 1, 11]);
   await page.mouse.move(rect.x + rect.width + 20, rect.y); // pointer off the board
   return { expected, rect, cellPx };
 }
@@ -70,4 +73,4 @@ async function waitForPixels(page, expected, timeoutMs = 3000) {
   return bad;
 }
 
-module.exports = { waitForBoard, paintHeart, canvasMismatches, waitForPixels };
+module.exports = { boardSize, waitForBoard, paintHeart, canvasMismatches, waitForPixels };

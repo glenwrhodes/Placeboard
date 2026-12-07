@@ -6,6 +6,7 @@
 const assert = require('node:assert');
 const { spawn, spawnSync } = require('node:child_process');
 const WebSocket = require('ws');
+const { decodeSnapshot } = require('../src/snapshot');
 const { withServerPage, ensureDir } = require('./browser');
 const { waitForBoard } = require('./paint-helpers');
 const { createWalker, botColor } = require('../src/walker');
@@ -16,23 +17,24 @@ const BOTS = 20;
 const SECONDS = 40;
 
 const scaleOf = async (page) => Number(await page.locator('#board').getAttribute('data-scale'));
-const cellPx = async (page) => (await page.locator('#board').boundingBox()).width / 256;
+const sizeOf = (page) => page.evaluate(() => board.size);
+const cellPx = async (page) => (await page.locator('#board').boundingBox()).width / (await sizeOf(page));
 
 // Screen point at the centre of a board cell.
 async function cellCentre(page, x, y) {
   const r = await page.locator('#board').boundingBox();
-  const s = r.width / 256;
+  const s = r.width / (await sizeOf(page));
   return { x: r.x + (x + 0.5) * s, y: r.y + (y + 0.5) * s };
 }
 
 // Board cell under a screen point.
 async function cellAt(page, sx, sy) {
   const r = await page.locator('#board').boundingBox();
-  const s = r.width / 256;
+  const s = r.width / (await sizeOf(page));
   return { x: Math.floor((sx - r.x) / s), y: Math.floor((sy - r.y) / s) };
 }
 
-const painted = (page) => page.evaluate(() => board.cells.reduce((n, c) => n + (c !== 0), 0));
+const painted = (page) => page.evaluate(() => { let n = 0; for (const c of board.cells) n += c !== 0; return n; });
 const placeSends = (page) => page.evaluate(() => window.__placeSends);
 
 // Every pixel of a screenshot is exactly a palette colour or the page
@@ -76,20 +78,20 @@ withServerPage(async (page, { url }) => {
     const fitScale = await scaleOf(page);
     console.log(`start: ${fitScale.toFixed(2)} screen px per square`);
 
-    // Bot 0 starts here (same seed as the bot script), so its trail begins here.
     // Follow one bot: a colour no other bot shares (with 20 bots and 14
     // colours, bots 6-13), starting nearest the middle. Its path is known from
     // the seed, the same way the bot script makes it.
-    const pathOf = (i) => { const w = createWalker({ seed: SEED + i * 7919 }); return Array.from({ length: 600 }, () => w.step()); };
+    const SIZE = await sizeOf(page);
+    const pathOf = (i) => { const w = createWalker({ seed: SEED + i * 7919, size: SIZE }); return Array.from({ length: 600 }, () => w.step()); };
     const candidates = [6, 7, 8, 9, 10, 11, 12, 13].map((i) => ({ i, path: pathOf(i), color: botColor(i) }));
-    const dist = (p) => Math.hypot(p.x - 128, p.y - 128);
+    const dist = (p) => Math.hypot(p.x - SIZE / 2, p.y - SIZE / 2);
     const bot = candidates.sort((a, b) => dist(a.path[0]) - dist(b.path[0]))[0];
     await page.waitForTimeout(bot.i * 150 + 3500); // it joins late; let its line grow
 
     // The head of its line: the furthest point along its path drawn in its colour.
     const cells = await page.evaluate(() => Array.from(board.cells));
     let head = 0;
-    bot.path.forEach((p, k) => { if (cells[p.y * 256 + p.x] === bot.color) head = k; });
+    bot.path.forEach((p, k) => { if (cells[p.y * SIZE + p.x] === bot.color) head = k; });
     const target = bot.path[head];
     const stage0 = await page.locator('#stage').boundingBox();
     const centre = { x: stage0.x + stage0.width / 2, y: stage0.y + stage0.height / 2 };
@@ -103,20 +105,25 @@ withServerPage(async (page, { url }) => {
     console.log(`following bot ${bot.i} (colour ${bot.color}); its line's head is at square (${target.x},${target.y})`);
 
     // 1. Wheel-zoom toward that square; it must stay under the cursor.
-    const at = await cellCentre(page, target.x, target.y);
-    assert.ok(Math.hypot(at.x - centre.x, at.y - centre.y) < 3, 'drag brought the head to the middle');
+    const exact = await cellCentre(page, target.x, target.y);
+    assert.ok(Math.hypot(exact.x - centre.x, exact.y - centre.y) < 3, 'drag brought the head to the middle');
+    // Mouse events land on whole pixels, and zoomed out a square can be under
+    // 1px, so the square that must stay put is the one under the real pointer.
+    const at = { x: Math.round(exact.x), y: Math.round(exact.y) };
     await page.mouse.move(at.x, at.y);
+    const anchor = await cellAt(page, at.x, at.y);
+    assert.ok(Math.abs(anchor.x - target.x) <= 1 && Math.abs(anchor.y - target.y) <= 1, 'pointer is on the head of the line');
     let steps = 0;
     while ((await scaleOf(page)) < MAX_SCALE && steps < 60) {
       await page.mouse.wheel(0, -100);
       await page.waitForTimeout(30);
       steps++;
       const under = await cellAt(page, at.x, at.y);
-      assert.deepStrictEqual(under, target, `square under the cursor after wheel step ${steps}`);
+      assert.deepStrictEqual(under, anchor, `square under the cursor after wheel step ${steps}`);
     }
     assert.strictEqual(await scaleOf(page), MAX_SCALE, 'reached full zoom');
     assert.ok(Math.abs((await cellPx(page)) - MAX_SCALE) < 0.01, `each square is ${MAX_SCALE}px`);
-    console.log(`1. ${steps} wheel steps: ${MAX_SCALE}px squares, and square (${target.x},${target.y}) stayed under the cursor every step`);
+    console.log(`1. ${steps} wheel steps: ${MAX_SCALE}px squares, and square (${anchor.x},${anchor.y}) stayed under the cursor every step`);
 
     await page.screenshot({ path: 'shots/zoom-max.png' });
     const stage = await page.locator('#stage').boundingBox();
@@ -169,7 +176,7 @@ withServerPage(async (page, { url }) => {
     await page.mouse.up();
     assert.strictEqual(await placeSends(page), sendsBefore + 1, 'a click with a small wobble places one pixel');
     // The pixel goes to the square where the press started, not where it ended.
-    await page.waitForFunction(([x, y]) => board.cells[y * 256 + x] === 13, [cell.x, cell.y], { timeout: 2000 });
+    await page.waitForFunction(([x, y]) => board.cells[y * board.size + x] === 13, [cell.x, cell.y], { timeout: 2000 });
     await page.screenshot({ path: 'shots/zoom-click.png' });
     console.log(`5. a click at square (${cell.x},${cell.y}) placed a pink pixel there`);
 
@@ -178,7 +185,12 @@ withServerPage(async (page, { url }) => {
     await page.waitForTimeout(300);
     const server = await new Promise((resolve, reject) => {
       const ws = new WebSocket(`ws://localhost:${port}/ws`);
-      ws.once('message', (d) => { resolve(Buffer.from(d)); ws.close(); });
+      let size;
+      ws.on('message', (d, isBinary) => {
+        if (!isBinary) { const m = JSON.parse(d); if (m.type === 'board') size = m.size; return; }
+        resolve(Buffer.from(decodeSnapshot(Buffer.from(d), size)));
+        ws.close();
+      });
       ws.once('error', reject);
     });
     const pageCells = await page.evaluate(() => Array.from(board.cells));

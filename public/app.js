@@ -10,7 +10,7 @@ const hoverEl = document.getElementById('hover');
 const coordsEl = document.getElementById('coords');
 const onlineEl = document.getElementById('online');
 
-const board = createBoard(SIZE);
+let board = createBoard(SIZE); // replaced when the server tells us its size
 const RGB = PALETTE.map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
 let selectedColor = 3; // start on black so the first click shows up
 let socket = null;
@@ -23,7 +23,7 @@ function drawCell(x, y, color) {
 }
 
 function drawAll() {
-  const img = ctx.createImageData(SIZE, SIZE);
+  const img = ctx.createImageData(board.size, board.size);
   for (let i = 0; i < board.cells.length; i++) {
     const [r, g, b] = RGB[board.cells[i]] || RGB[0];
     img.data[i * 4] = r;
@@ -32,6 +32,15 @@ function drawAll() {
     img.data[i * 4 + 3] = 255;
   }
   ctx.putImageData(img, 0, 0);
+}
+
+// The canvas is one pixel per square; the server decides how many squares.
+function setBoardSize(size) {
+  if (size === board.size && canvas.width === size) return;
+  board = createBoard(size);
+  canvas.width = canvas.height = size;
+  canvas.style.width = canvas.style.height = `${size}px`;
+  fitToStage();
 }
 
 // ---- palette ----
@@ -73,6 +82,13 @@ function setOnline(count) {
 
 // ---- connection ----
 
+// The board arrives as 4 bits per square, deflated (see src/snapshot.js).
+async function decodeBoard(buf, size) {
+  const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  const packed = new Uint8Array(await new Response(stream).arrayBuffer());
+  return window.Board.unpack4(packed, size * size);
+}
+
 function setStatus(text) {
   statusEl.textContent = text;
   statusEl.hidden = !text;
@@ -84,29 +100,42 @@ function connect(retryMs = 500) {
   ws.binaryType = 'arraybuffer';
   let gotBoard = false;
 
+  // Messages are handled strictly one after another: unpacking the board is
+  // asynchronous, and pixels that arrive meanwhile must land after it.
+  let inbox = Promise.resolve();
   ws.addEventListener('message', (e) => {
-    if (e.data instanceof ArrayBuffer) {
-      // The whole board, sent once when we connect.
-      const cells = new Uint8Array(e.data);
-      if (cells.length !== board.cells.length) return;
+    inbox = inbox.then(() => handleMessage(e.data)).catch((err) => console.error(err));
+  });
+
+  async function handleMessage(data) {
+    if (data instanceof ArrayBuffer) {
+      // The whole board, sent once when we connect: packed and compressed.
+      performance.mark('pb:board-received');
+      const cells = await decodeBoard(data, board.size);
       board.cells.set(cells);
       drawAll();
+      performance.measure('pb:draw-all', 'pb:board-received');
       gotBoard = true;
       socket = ws;
       setStatus('');
       canvas.dataset.ready = 'true';
       return;
     }
-    const msg = JSON.parse(e.data);
-    if (msg.type === 'pixel') {
-      // Anyone's pixel, ours included: the server sends each one to every page.
-      if (setPixel(board, msg.x, msg.y, msg.color)) drawCell(msg.x, msg.y, msg.color);
+    const msg = JSON.parse(data);
+    if (msg.type === 'board') {
+      setBoardSize(msg.size); // sent just before the board itself
+    } else if (msg.type === 'pixels') {
+      // Everyone's new pixels, ours included, batched: x, y, color, x, y, color, ...
+      const p = msg.p;
+      for (let i = 0; i + 2 < p.length; i += 3) {
+        if (setPixel(board, p[i], p[i + 1], p[i + 2])) drawCell(p[i], p[i + 1], p[i + 2]);
+      }
     } else if (msg.type === 'online') {
       setOnline(msg.count);
     } else if (msg.type === 'rejected') {
       console.warn('placement rejected:', msg.reason);
     }
-  });
+  }
 
   ws.addEventListener('close', () => {
     if (socket === ws) socket = null;
@@ -130,12 +159,16 @@ function stageSize() {
 
 function applyView() {
   const { w, h } = stageSize();
-  view = clampView(view, w, h, SIZE);
+  view = clampView(view, w, h, board.size);
   canvas.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
-  const side = SIZE * view.scale;
+  const side = board.size * view.scale;
   frame.style.transform = `translate(${view.x}px, ${view.y}px)`;
   frame.style.width = frame.style.height = `${side}px`;
   canvas.dataset.scale = view.scale.toFixed(3);
+  // Zoomed out below one screen pixel per square, sharp scaling would skip
+  // whole rows and columns and thin lines would look dotted; smooth scaling
+  // lets every square show. From 1px per square up, squares stay sharp.
+  canvas.style.imageRendering = view.scale < 1 ? 'auto' : 'pixelated';
   updateHover(); // the board moved under a still cursor
 }
 
@@ -148,7 +181,7 @@ function updateHover() {
   const cell = pointer && !(press && press.dragging) ? screenToBoard(view, pointer.x, pointer.y) : null;
   const x = cell && Math.floor(cell.x);
   const y = cell && Math.floor(cell.y);
-  if (!cell || x < 0 || y < 0 || x >= SIZE || y >= SIZE) {
+  if (!cell || x < 0 || y < 0 || x >= board.size || y >= board.size) {
     hoverEl.hidden = true;
     coordsEl.hidden = true;
     return;
@@ -175,7 +208,7 @@ stage.addEventListener('pointerleave', () => {
 
 function fitToStage() {
   const { w, h } = stageSize();
-  view = fitView(w, h, SIZE);
+  view = fitView(w, h, board.size);
   minScale = view.scale;
   applyView();
 }
@@ -183,7 +216,7 @@ function fitToStage() {
 window.addEventListener('resize', () => {
   const zoomedIn = view.scale > minScale * 1.001;
   const { w, h } = stageSize();
-  minScale = fitView(w, h, SIZE).scale;
+  minScale = fitView(w, h, board.size).scale;
   if (zoomedIn && view.scale >= minScale) applyView();
   else fitToStage();
 });
@@ -239,13 +272,14 @@ function endPress() {
 
 function placeAt(clientX, clientY) {
   if (!socket) return;
-  const cell = screenToCell(canvas.getBoundingClientRect(), clientX, clientY, SIZE);
+  const cell = screenToCell(canvas.getBoundingClientRect(), clientX, clientY, board.size);
   if (!cell) return;
-  // The pixel is drawn when the server sends it back to everyone ('pixel').
+  // The pixel is drawn when the server sends it back to everyone ('pixels').
   socket.send(JSON.stringify({ type: 'place', x: cell.x, y: cell.y, color: selectedColor }));
 }
 
 buildPalette();
+setBoardSize(SIZE);
 fitToStage();
 drawAll();
 setStatus('Connecting…');

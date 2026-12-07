@@ -5,7 +5,7 @@ const { tempDbPath, connectClient } = require('./helpers');
 
 async function setup(t) {
   const { dbPath, cleanup } = tempDbPath();
-  const s = await startServer({ port: 0, dbPath });
+  const s = await startServer({ port: 0, dbPath, size: 256 });
   const clients = [];
   t.after(async () => {
     for (const c of clients) c.ws.close();

@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const WebSocket = require('ws');
+const { decodeSnapshot } = require('../src/snapshot');
 
 // A fresh database file path in the OS temp folder, removed by cleanup().
 function tempDbPath() {
@@ -19,14 +20,27 @@ function connectClient(port) {
   const client = { online: undefined };
   let onlineWaiters = [];
   ws.on('message', (data, isBinary) => {
-    const msg = isBinary ? { binary: Buffer.from(data) } : JSON.parse(data.toString());
+    // The board arrives packed and compressed; tests get it as one byte per square.
+    const msg = isBinary
+      ? { binary: Buffer.from(decodeSnapshot(Buffer.from(data), client.size)), wireBytes: data.length }
+      : JSON.parse(data.toString());
+    if (msg.type === 'board') {
+      client.size = msg.size; // always sent just before the board itself
+      return;
+    }
     if (msg.type === 'online') {
       client.online = msg.count;
       onlineWaiters = onlineWaiters.filter((w) => !w(msg.count));
       return;
     }
-    const w = waiters.shift();
-    if (w) w(msg); else queue.push(msg);
+    // A batch of pixels arrives as one message; tests read them one by one.
+    const msgs = msg.type === 'pixels'
+      ? Array.from({ length: msg.p.length / 3 }, (_, i) => ({ type: 'pixel', x: msg.p[i * 3], y: msg.p[i * 3 + 1], color: msg.p[i * 3 + 2] }))
+      : [msg];
+    for (const m of msgs) {
+      const w = waiters.shift();
+      if (w) w(m); else queue.push(m);
+    }
   });
   const waitOnline = (count, timeoutMs = 2000) => new Promise((resolve, reject) => {
     if (client.online === count) return resolve(count);

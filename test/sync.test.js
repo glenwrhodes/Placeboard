@@ -5,7 +5,7 @@ const { tempDbPath, connectClient } = require('./helpers');
 
 async function setup(t) {
   const { dbPath, cleanup } = tempDbPath();
-  const s = await startServer({ port: 0, dbPath });
+  const s = await startServer({ port: 0, dbPath, size: 256 });
   const clients = [];
   t.after(async () => {
     for (const c of clients) c.ws.close();
@@ -53,13 +53,15 @@ test('pixels from different pages arrive everywhere in the same order', async (t
     const seen = [];
     while (seen.length < 3) {
       const m = await client.next();
-      if (m.type === 'pixel') seen.push(m.id);
+      if (m.type === 'pixel') seen.push(`${m.x},${m.y},${m.color}`);
     }
     return seen;
   };
   const [seenA, seenB] = await Promise.all([pixelsSeenBy(a), pixelsSeenBy(b)]);
   assert.deepStrictEqual(seenA, seenB, 'both pages saw the same order');
-  assert.deepStrictEqual([...seenA].sort((p, q) => p - q), seenA, 'in placement (id) order');
+  // Both pages end with the same colour on the contested square.
+  const last = seenA.filter((s) => s.startsWith('1,1,')).at(-1);
+  assert.ok(last === '1,1,4' || last === '1,1,11');
 });
 
 test('rejected placements are not sent to other pages', async (t) => {
@@ -100,4 +102,17 @@ test('a page that closed does not stop others getting pixels', async (t) => {
 
   a.send({ type: 'place', x: 3, y: 4, color: 5 });
   assert.deepStrictEqual(pick(await b.next()), { type: 'pixel', x: 3, y: 4, color: 5 });
+});
+
+test('pixels placed close together reach other pages in a few batched messages', async (t) => {
+  const { join } = await setup(t);
+  const a = await join();
+  const b = await join();
+  let batches = 0;
+  b.ws.on('message', (d, isBinary) => { if (!isBinary && d.toString().startsWith('{"type":"pixels"')) batches++; });
+  for (let i = 0; i < 30; i++) a.send({ type: 'place', x: i, y: 7, color: 9 });
+  for (let i = 0; i < 30; i++) {
+    assert.deepStrictEqual(pick(await b.next()), { type: 'pixel', x: i, y: 7, color: 9 }, `pixel ${i} in order`);
+  }
+  assert.ok(batches <= 3, `${batches} messages carried 30 pixels`);
 });

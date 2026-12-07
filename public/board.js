@@ -5,7 +5,7 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.Board = api;
 })(typeof self !== 'undefined' ? self : this, function () {
-  const SIZE = 256;
+  const SIZE = 1024; // default; the server's BOARD_SIZE setting decides
 
   // 16 colours. Index 0 is the blank board colour.
   const PALETTE = [
@@ -49,5 +49,24 @@
     return { x, y };
   }
 
-  return { SIZE, PALETTE, createBoard, isValidCell, isValidColor, getPixel, setPixel, screenToCell };
+  // 16 colours fit in 4 bits, so the board travels two squares per byte:
+  // high nibble first. An odd count leaves the last low nibble 0.
+  function pack4(cells) {
+    const out = new Uint8Array(Math.ceil(cells.length / 2));
+    for (let i = 0; i < cells.length; i += 2) {
+      out[i >> 1] = (cells[i] << 4) | (i + 1 < cells.length ? cells[i + 1] : 0);
+    }
+    return out;
+  }
+
+  function unpack4(packed, count) {
+    const cells = new Uint8Array(count);
+    for (let i = 0; i < count; i++) {
+      const b = packed[i >> 1];
+      cells[i] = i & 1 ? b & 15 : b >> 4;
+    }
+    return cells;
+  }
+
+  return { SIZE, PALETTE, createBoard, isValidCell, isValidColor, getPixel, setPixel, screenToCell, pack4, unpack4 };
 });

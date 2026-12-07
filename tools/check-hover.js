@@ -19,7 +19,7 @@ const waitOnline = (page, n) =>
 
 async function cellRect(page, x, y) {
   const r = await page.locator('#board').boundingBox();
-  const s = r.width / 256;
+  const s = r.width / (await page.evaluate(() => board.size));
   return { x: r.x + x * s, y: r.y + y * s, size: s };
 }
 
@@ -85,14 +85,17 @@ withServerPage(async (page, { url, openPage }) => {
     for (let i = 0; i < 10; i++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(20); }
 
     await page.locator('#palette .swatch').nth(13).click(); // pink
-    let cell = { x: 120, y: 130 };
+    const r0 = await page.locator('#board').boundingBox();
+    const s0 = r0.width / (await page.evaluate(() => board.size));
+    const middle = { x: Math.floor((mid.x - r0.x) / s0), y: Math.floor((mid.y - r0.y) / s0) };
+    let cell = { x: middle.x - 8, y: middle.y + 2 };
     let at = await cellRect(page, cell.x, cell.y);
     await page.mouse.move(at.x + at.size / 2, at.y + at.size / 2);
     await checkOutline(page, cell.x, cell.y, 13, 'pink');
     await page.screenshot({ path: 'shots/hover-pink.png' });
 
     await page.locator('#palette .swatch').nth(10).click(); // sky blue
-    cell = { x: 123, y: 128 };
+    cell = { x: middle.x - 5, y: middle.y };
     at = await cellRect(page, cell.x, cell.y);
     await page.mouse.move(at.x + at.size * 0.2, at.y + at.size * 0.8);
     await checkOutline(page, cell.x, cell.y, 10, 'sky blue');

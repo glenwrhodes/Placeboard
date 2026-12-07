@@ -11,7 +11,7 @@ const SIZE = { width: 760, height: 640 };
 async function timeOnePixel(from, to, x, y, colorIndex) {
   await from.locator('#palette .swatch').nth(colorIndex).click();
   const rect = await from.locator('#board').boundingBox();
-  const cell = rect.width / 256;
+  const cell = rect.width / (await to.evaluate(() => board.size));
   const want = await to.evaluate((c) => window.Board.PALETTE[c], colorIndex);
   const started = Date.now();
   await from.mouse.click(rect.x + (x + 0.5) * cell, rect.y + (y + 0.5) * cell);
@@ -45,7 +45,7 @@ withServerPage(async (a, { openPage }) => {
 
   // Both canvases are identical, pixel for pixel, and neither page reloaded.
   const pixelsOf = (p) => p.evaluate(() => {
-    const d = document.getElementById('board').getContext('2d').getImageData(0, 0, 256, 256).data;
+    const d = document.getElementById('board').getContext('2d').getImageData(0, 0, board.size, board.size).data;
     let h = 0;
     for (let i = 0; i < d.length; i++) h = (h * 31 + d[i]) >>> 0;
     return h;
@@ -65,4 +65,4 @@ withServerPage(async (a, { openPage }) => {
   await composer.waitForFunction(() => [...document.images].every((i) => i.complete));
   await composer.screenshot({ path: 'shots/sync-side-by-side.png' });
   console.log('saved shots/sync-side-by-side.png');
-});
+}, { env: { BOARD_SIZE: '256' } }); // painting checks don't need the giant board

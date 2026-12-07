@@ -33,7 +33,7 @@ function parseArgs(argv) {
 }
 
 function startBot(index, opts, stats) {
-  const walker = createWalker({ seed: opts.seed + index * 7919 });
+  let walker = null; // made once the server tells us the board size
   const color = botColor(index);
   const intervalMs = 1000 / opts.rate;
   let ws = null;
@@ -41,7 +41,7 @@ function startBot(index, opts, stats) {
   let stopped = false;
 
   function tick() {
-    if (ws && ws.readyState === ws.OPEN) {
+    if (walker && ws && ws.readyState === ws.OPEN) {
       const { x, y } = walker.step();
       ws.send(JSON.stringify({ type: 'place', x, y, color }));
       stats.sent++;
@@ -56,8 +56,12 @@ function startBot(index, opts, stats) {
     ws.on('open', () => { opened = true; stats.connected++; });
     ws.on('message', (data, isBinary) => {
       if (isBinary) return; // the board; bots don't need it
-      const msg = JSON.parse(data.toString());
-      if (msg.type === 'placed') stats.placed++;
+      const text = data.toString();
+      // Everyone's pixels: bots don't need them, so skip decoding the bulk of traffic.
+      if (text.startsWith('{"type":"pixel')) return;
+      const msg = JSON.parse(text);
+      if (msg.type === 'board' && !walker) walker = createWalker({ seed: opts.seed + index * 7919, size: msg.size });
+      else if (msg.type === 'placed') stats.placed++;
       else if (msg.type === 'rejected') stats.rejected++;
     });
     ws.on('close', () => {
@@ -67,8 +71,9 @@ function startBot(index, opts, stats) {
     ws.on('error', () => {}); // 'close' follows and handles reconnecting
   }
 
-  // Stagger start-up so bots join one after another, like a crowd arriving.
-  setTimeout(() => { connect(); tick(); }, index * 150);
+  // Stagger start-up so bots join one after another, like a crowd arriving;
+  // big crowds arrive faster so 200 bots are all in within about 5 seconds.
+  setTimeout(() => { connect(); tick(); }, index * Math.min(150, 5000 / opts.count));
 
   return () => {
     stopped = true;

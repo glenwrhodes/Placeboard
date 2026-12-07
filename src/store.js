@@ -8,6 +8,10 @@ function openStore(dbPath) {
   if (dbPath !== ':memory:') fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const db = new Database(dbPath);
   db.pragma('journal_mode = WAL');
+  // With WAL, NORMAL is still safe if the server crashes; only a power cut or
+  // OS crash can lose the last moments. It makes each insert ~10x cheaper
+  // (no disk flush per placement), which matters with hundreds of visitors.
+  db.pragma('synchronous = NORMAL');
   db.exec(`
     CREATE TABLE IF NOT EXISTS placements (
       id        INTEGER PRIMARY KEY AUTOINCREMENT,

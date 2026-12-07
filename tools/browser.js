@@ -33,9 +33,9 @@ async function waitFor(check, what, tries = 50) {
 
 const serverUp = (url) => fetch(url).then((r) => r.ok, () => false);
 
-function startServerProcess(dbPath) {
+function startServerProcess(dbPath, extraEnv = {}) {
   const proc = spawn('npm', ['start'], {
-    env: { ...process.env, PORT: String(PORT), DB_PATH: dbPath },
+    env: { ...process.env, PORT: String(PORT), DB_PATH: dbPath, ...extraEnv },
     shell: true,
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -50,11 +50,11 @@ function stopServerProcess(proc) {
   else proc.kill();
 }
 
-async function withServerPage(fn, { width = 1280, height = 800 } = {}) {
+async function withServerPage(fn, { width = 1280, height = 800, env = {} } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'placeboard-check-'));
   const dbPath = path.join(tmp, 'check.db');
   const url = `http://localhost:${PORT}/`;
-  let proc = startServerProcess(dbPath);
+  let proc = startServerProcess(dbPath, env);
   let browser;
   const errors = [];
   let restarting = false; // reconnect attempts are refused while the server is down
@@ -63,7 +63,7 @@ async function withServerPage(fn, { width = 1280, height = 800 } = {}) {
     restarting = true;
     stopServerProcess(proc);
     await waitFor(async () => !(await serverUp(url)), 'server to stop');
-    proc = startServerProcess(dbPath);
+    proc = startServerProcess(dbPath, env);
     await waitFor(() => serverUp(url), 'server to start');
     restarting = false;
   };

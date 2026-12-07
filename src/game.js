@@ -1,6 +1,7 @@
 // The live board on the server: rebuilt from the placement log at start,
 // then kept in memory. place() checks a request, saves it, then applies it.
 const Board = require('../public/board');
+const { encodeSnapshot } = require('./snapshot');
 
 function createGame({ store, size = Board.SIZE }) {
   const board = Board.createBoard(size);
@@ -20,7 +21,12 @@ function createGame({ store, size = Board.SIZE }) {
     return Buffer.from(board.cells);
   }
 
-  return { board, place, snapshot };
+  // The whole board, packed and compressed for sending (see snapshot.js).
+  function encodedSnapshot() {
+    return encodeSnapshot(board.cells);
+  }
+
+  return { board, place, snapshot, encodedSnapshot };
 }
 
 module.exports = { createGame };

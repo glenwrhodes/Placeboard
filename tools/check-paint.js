@@ -43,4 +43,4 @@ withServerPage(async (page) => {
   console.log(`zoomed screenshot colours: ${colours.length} (${colours.join(' | ')})`);
   assert.ok(colours.length <= 3, 'scaled-up pixels are sharp (no blended colours)');
   console.log('saved shots/paint.png and shots/paint-zoom.png');
-});
+}, { env: { BOARD_SIZE: '256' } }); // painting checks don't need the giant board
