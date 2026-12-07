@@ -1,15 +1,32 @@
-// Dev helper: runs `npm start` on a spare port with a throwaway database,
+// Dev helper: runs the server on a spare port with a throwaway database,
 // opens a headless page, runs `fn(page, ctx)`, then cleans everything up.
 // ctx = { url, restartServer(), openPage(size?) } — restartServer stops and
 // starts the real server process on the same database, like a production
 // restart; openPage opens another visitor's page on the same server.
-const { spawn, spawnSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
 const PORT = 3123;
+const ROOT = path.join(__dirname, '..');
+
+// Speed limits in the checks (how fast a seek must be, and so on) are
+// multiplied by this. Shared CI machines are slower and busier than a
+// desktop; correctness checks stay exact everywhere.
+const SLOW = process.env.CI ? 4 : 1;
+
+// Runs one of the project's Node scripts (src/server.js, scripts/bots.js)
+// directly: no shell or npm in between, so stopProcess() really stops it on
+// Windows, macOS and Linux alike.
+function runScript(script, args = [], opts = {}) {
+  return spawn(process.execPath, [script, ...args], { cwd: ROOT, windowsHide: true, ...opts });
+}
+
+function stopProcess(proc) {
+  if (proc && proc.exitCode === null && proc.signalCode === null) proc.kill();
+}
 
 // Use an already-installed headless Chromium if Playwright's own one is missing.
 function findChromium() {
@@ -34,22 +51,16 @@ async function waitFor(check, what, tries = 50) {
 const serverUp = (url) => fetch(url).then((r) => r.ok, () => false);
 
 function startServerProcess(dbPath, extraEnv = {}) {
-  const proc = spawn('npm', ['start'], {
+  const proc = runScript('src/server.js', [], {
     // The checks paint many pixels quickly, so no cooldown unless one asks for it.
     env: { ...process.env, PORT: String(PORT), DB_PATH: dbPath, COOLDOWN_SECONDS: '0', ...extraEnv },
-    shell: true,
-    windowsHide: true,
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   proc.stdout.on('data', (d) => process.stdout.write(`[server] ${d}`));
   return proc;
 }
 
-function stopServerProcess(proc) {
-  // npm start spawns node as a child; kill the whole tree.
-  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true });
-  else proc.kill();
-}
+const stopServerProcess = stopProcess;
 
 // beforeStart(dbPath): runs before the server starts, e.g. to prefill history.
 async function withServerPage(fn, { width = 1280, height = 800, env = {}, beforeStart } = {}) {
@@ -101,4 +112,4 @@ function ensureDir(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
 }
 
-module.exports = { withServerPage, ensureDir };
+module.exports = { withServerPage, ensureDir, runScript, stopProcess, SLOW };

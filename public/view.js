@@ -12,9 +12,12 @@
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
   // The whole board, centred, filling `fill` of the stage's shorter side.
-  function fitView(stageW, stageH, size, fill = 0.92) {
-    const scale = (Math.min(stageW, stageH) * fill) / size;
-    return { scale, x: (stageW - size * scale) / 2, y: (stageH - size * scale) / 2 };
+  // `top` keeps a strip at the top free (for controls that take clicks): the
+  // board is fitted and centred in the space below it.
+  function fitView(stageW, stageH, size, fill = 0.92, top = 0) {
+    const h = stageH - top;
+    const scale = (Math.min(stageW, h) * fill) / size;
+    return { scale, x: (stageW - size * scale) / 2, y: top + (h - size * scale) / 2 };
   }
 
   // Zooms by `factor`, keeping the board point under (px, py) under it.

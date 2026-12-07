@@ -4,12 +4,13 @@
 // against a slow replay), the speeds, Space, the end, and Esc.
 // Usage: node tools/check-player.js [placements]
 const assert = require('node:assert');
-const { withServerPage, ensureDir } = require('./browser');
+const { withServerPage, ensureDir, SLOW } = require('./browser');
 const { waitForBoard } = require('./paint-helpers');
 const { prefill } = require('./prefill');
 
 const PLACEMENTS = Number(process.argv[2]) || 2_000_000;
 const VIEW = { width: 1280, height: 800 };
+const TOL = SLOW > 1 ? 0.4 : 0.2; // how far playback rates may stray (wider on CI)
 
 const index = (page) => page.evaluate(() => Number(document.getElementById('board').dataset.replayIndex));
 const state = (page) => page.evaluate(() => document.getElementById('board').dataset.replay || 'live');
@@ -79,7 +80,7 @@ withServerPage(async (page, { openPage }) => {
   const time1 = await page.locator('#replay-time').innerText();
   const r1 = await rate(page, 1500);
   const time2 = await page.locator('#replay-time').innerText();
-  assert.ok(r1 > (PLACEMENTS / 20) * 0.8 && r1 < (PLACEMENTS / 20) * 1.2, `1x plays ${Math.round(r1)}/s`);
+  assert.ok(Math.abs(r1 / (PLACEMENTS / 20) - 1) < TOL, `1x plays ${Math.round(r1)}/s`);
   assert.notStrictEqual(time1, time2, 'the time on screen moves on');
   await shot('playing at 1×');
   console.log(`2. playing at 1×: ${Math.round(r1).toLocaleString('en')} placements/s; time on screen "${time1}" → "${time2}"`);
@@ -112,7 +113,7 @@ withServerPage(async (page, { openPage }) => {
   const seeks = (await takeSeeks(page)).sort((a, b) => a - b);
   const p = (q) => seeks[Math.min(seeks.length - 1, Math.floor(q * seeks.length))].toFixed(1);
   assert.ok(seeks.length >= stops.length * 8, `${seeks.length} seeks`);
-  assert.ok(seeks.at(-1) < 50, `every seek under 50 ms (worst ${seeks.at(-1).toFixed(1)})`);
+  assert.ok(seeks.at(-1) < 50 * SLOW, `every seek under ${50 * SLOW} ms (worst ${seeks.at(-1).toFixed(1)})`);
   assert.strictEqual(await state(page), 'paused', 'still paused after the drag');
   console.log(`4. dragged the bar back and forth through ${stops.map((f) => `${f * 100}%`).join(', ')}: ` +
     `${seeks.length} seeks, median ${p(0.5)} ms, 95th ${p(0.95)} ms, worst ${p(1)} ms; canvas exact at every stop`);
@@ -126,8 +127,8 @@ withServerPage(async (page, { openPage }) => {
   const r4 = await rate(page, 800);
   await page.click('#speeds button[data-speed="0.5"]');
   const rHalf = await rate(page, 1000);
-  assert.ok(r4 / r1 > 3.3 && r4 / r1 < 4.7, `4x is ${(r4 / r1).toFixed(2)}x`);
-  assert.ok(rHalf / r1 > 0.4 && rHalf / r1 < 0.6, `½x is ${(rHalf / r1).toFixed(2)}x`);
+  assert.ok(Math.abs(r4 / r1 / 4 - 1) < TOL, `4x is ${(r4 / r1).toFixed(2)}x`);
+  assert.ok(Math.abs(rHalf / r1 / 0.5 - 1) < TOL, `½x is ${(rHalf / r1).toFixed(2)}x`);
   console.log(`5. speeds: 4× ran ${(r4 / r1).toFixed(2)}× as fast as 1×, ½× ran ${(rHalf / r1).toFixed(2)}×`);
 
   // 6. Space pauses and plays.

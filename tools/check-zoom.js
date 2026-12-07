@@ -4,10 +4,9 @@
 // then checks drag = pan (no pixel) and click = pixel.
 // Usage: node tools/check-zoom.js
 const assert = require('node:assert');
-const { spawn, spawnSync } = require('node:child_process');
 const WebSocket = require('ws');
 const { decodeSnapshot } = require('../src/snapshot');
-const { withServerPage, ensureDir } = require('./browser');
+const { withServerPage, ensureDir, runScript, stopProcess } = require('./browser');
 const { waitForBoard } = require('./paint-helpers');
 const { createWalker, botColor } = require('../src/walker');
 const { MAX_SCALE } = require('../public/view');
@@ -69,8 +68,8 @@ withServerPage(async (page, { url }) => {
     };
   });
   const port = new URL(url).port;
-  const bots = spawn('npm', ['run', 'bots', '--', String(BOTS), '--seconds', String(SECONDS), '--seed', String(SEED),
-    '--url', `ws://localhost:${port}/ws`], { shell: true, windowsHide: true });
+  const bots = runScript('scripts/bots.js', [String(BOTS), '--seconds', String(SECONDS), '--seed', String(SEED),
+    '--url', `ws://localhost:${port}/ws`]);
   const botsDone = new Promise((r) => bots.on('exit', r));
 
   try {
@@ -127,9 +126,10 @@ withServerPage(async (page, { url }) => {
 
     await page.screenshot({ path: 'shots/zoom-max.png' });
     const stage = await page.locator('#stage').boundingBox();
-    // Only the board's squares are being judged, so hide the overlays (pills, hover outline).
+    // Only the board's squares are being judged, so hide everything else on
+    // the stage (pills, buttons, hover outline), whatever overlays there are.
     const overlays = (v) => page.evaluate((v) => {
-      for (const id of ['online', 'coords', 'hover', 'status']) document.getElementById(id).style.visibility = v;
+      for (const el of document.querySelectorAll('#stage > :not(#board):not(#frame)')) el.style.visibility = v;
     }, v);
     await overlays('hidden');
     const boardOnly = await page.screenshot({ clip: { x: stage.x, y: stage.y, width: stage.width, height: stage.height } });
@@ -197,6 +197,6 @@ withServerPage(async (page, { url }) => {
     assert.ok(pageCells.every((c, i) => c === server[i]), 'page board matches server board');
     console.log(`6. bots done: page and server boards identical (${server.filter((c) => c).length} painted squares)`);
   } finally {
-    if (bots.exitCode === null) spawnSync('taskkill', ['/pid', String(bots.pid), '/T', '/F'], { windowsHide: true });
+    stopProcess(bots);
   }
 });

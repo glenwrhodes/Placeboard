@@ -5,7 +5,7 @@
 // - a reload picks the countdown up where it was, and so does a server restart
 // Usage: node tools/check-cooldown.js   (screenshots in shots/)
 const assert = require('node:assert');
-const { withServerPage, ensureDir } = require('./browser');
+const { withServerPage, ensureDir, SLOW } = require('./browser');
 const { waitForBoard, waitForPixels, canvasMismatches } = require('./paint-helpers');
 
 const COOLDOWN_S = 5;
@@ -81,8 +81,8 @@ withServerPage(async (page, { openPage, restartServer }) => {
   const texts = changes.map((c) => c.text);
   assert.deepStrictEqual(texts, ['Ready', 'Next pixel in 5s', 'Next pixel in 4s', 'Next pixel in 3s', 'Next pixel in 2s', 'Next pixel in 1s', 'Ready']);
   const steps = changes.slice(2).map((c, i) => c.t - changes[i + 1].t);
-  assert.ok(steps.every((ms) => ms > 900 && ms < 1100), `one second per step: ${steps.join(', ')} ms`);
-  assert.ok(Math.abs(Date.now() - start - COOLDOWN_S * 1000) < 700, 'Ready after about 5 s');
+  assert.ok(steps.every((ms) => Math.abs(ms - 1000) < 100 * SLOW), `one second per step: ${steps.join(', ')} ms`);
+  assert.ok(Math.abs(Date.now() - start - COOLDOWN_S * 1000) < 700 * SLOW, 'Ready after about 5 s');
   assert.strictEqual(await hoverOpacity(page), '1', 'outline back to full strength');
   console.log(`5. the pill counted down: ${texts.join(' -> ')} (steps ${steps.join(', ')} ms)`);
 
@@ -110,7 +110,9 @@ withServerPage(async (page, { openPage, restartServer }) => {
   await restartServer();
   await waitForBoard(page);
   const afterRestart = await pill(page).innerText();
-  assert.match(afterRestart, /^Next pixel in [1-4]s$/, 'a restart does not reset the cooldown');
+  // Still counting down (a reset cooldown would say "Ready"). How far down
+  // depends on how quickly the server came back.
+  assert.match(afterRestart, /^Next pixel in [1-5]s$/, 'a restart does not reset the cooldown');
   await zoomIn(page);
   await clickCell(page, 108, 100);
   await page.waitForTimeout(400);

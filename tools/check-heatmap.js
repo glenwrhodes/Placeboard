@@ -5,8 +5,7 @@
 // don't paint, and that Heatmap, Esc and Timelapse all leave it cleanly.
 // Usage: node tools/check-heatmap.js [placements] [live bots]
 const assert = require('node:assert');
-const { spawn, spawnSync } = require('node:child_process');
-const { withServerPage, ensureDir } = require('./browser');
+const { withServerPage, ensureDir, runScript, stopProcess } = require('./browser');
 const { waitForBoard } = require('./paint-helpers');
 const { prefill } = require('./prefill');
 
@@ -40,8 +39,8 @@ withServerPage(async (page, { url, openPage }) => {
   await page.setViewportSize(VIEW);
   await waitForBoard(page);
   const port = new URL(url).port;
-  const bots = spawn('npm', ['run', 'bots', '--', String(BOTS), '--rate', '10', '--seed', '9',
-    '--seconds', '40', '--url', `ws://localhost:${port}/ws`], { shell: true, windowsHide: true });
+  const bots = runScript('scripts/bots.js', [String(BOTS), '--rate', '10', '--seed', '9',
+    '--seconds', '40', '--url', `ws://localhost:${port}/ws`]);
   const botsDone = new Promise((r) => bots.on('exit', r));
   const shots = [];
   const shot = async (label) => shots.push({ label, png: await page.screenshot({ path: `shots/heatmap-${shots.length}.png` }) });
@@ -144,6 +143,6 @@ withServerPage(async (page, { url, openPage }) => {
     await strip.screenshot({ path: 'shots/heatmap-filmstrip.png' });
     console.log('saved shots/heatmap-filmstrip.png');
   } finally {
-    if (bots.exitCode === null) spawnSync('taskkill', ['/pid', String(bots.pid), '/T', '/F'], { windowsHide: true });
+    stopProcess(bots);
   }
 }, { beforeStart: (dbPath) => prefill(dbPath, PLACEMENTS), width: VIEW.width, height: VIEW.height });

@@ -6,7 +6,7 @@
 //
 // Writes shots/measure-<label>.json and prints a summary.
 const assert = require('node:assert');
-const { spawn, spawnSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -41,7 +41,8 @@ function findChromium() {
 }
 
 
-const killTree = (p) => p && p.exitCode === null && spawnSync('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true });
+// Server and bots are node itself (no shell in between), so kill() stops them on any OS.
+const killTree = (p) => p && p.exitCode === null && p.kill();
 
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'placeboard-measure-'));

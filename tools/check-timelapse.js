@@ -4,10 +4,9 @@
 // complete. Saves a filmstrip of the replay.
 // Usage: node tools/check-timelapse.js [bots] [seconds of drawing first]
 const assert = require('node:assert');
-const { spawn, spawnSync } = require('node:child_process');
 const WebSocket = require('ws');
 const { decodeSnapshot } = require('../src/snapshot');
-const { withServerPage, ensureDir } = require('./browser');
+const { withServerPage, ensureDir, runScript, stopProcess, SLOW } = require('./browser');
 const { waitForBoard } = require('./paint-helpers');
 
 const BOTS = Number(process.argv[2]) || 60;
@@ -57,8 +56,8 @@ withServerPage(async (page, { url, openPage }) => {
   await waitForBoard(page);
   const port = new URL(url).port;
   // Bots draw first, then keep drawing through the whole replay.
-  const bots = spawn('npm', ['run', 'bots', '--', String(BOTS), '--rate', '10', '--seed', '3',
-    '--seconds', String(DRAW_S + 26), '--url', `ws://localhost:${port}/ws`], { shell: true, windowsHide: true });
+  const bots = runScript('scripts/bots.js', [String(BOTS), '--rate', '10', '--seed', '3',
+    '--seconds', String(DRAW_S + 26), '--url', `ws://localhost:${port}/ws`]);
   const botsDone = new Promise((r) => bots.on('exit', r));
 
   try {
@@ -106,7 +105,7 @@ withServerPage(async (page, { url, openPage }) => {
     await page.waitForSelector('#board[data-replay="ended"]', { timeout: 10000 });
     const tookS = (Date.now() - pressed) / 1000;
     await frame(`timelapse end (${tookS.toFixed(1)}s)`);
-    assert.ok(tookS > 19 && tookS < 21.5, `played in about 20 s (${tookS.toFixed(1)} s)`);
+    assert.ok(tookS > 19 && tookS < 20 + 1.5 * SLOW, `played in about 20 s (${tookS.toFixed(1)} s)`);
     assert.strictEqual(await page.evaluate(() => replay.timeline.index), count, 'every placement was drawn');
     assert.strictEqual(await page.evaluate(() => window.__placeSends), 0, 'a click during the replay painted nothing');
     assert.strictEqual(await canvasDiff(page, 'history'), 0, 'the last frame is exactly the board when Timelapse was pressed');
@@ -140,6 +139,6 @@ withServerPage(async (page, { url, openPage }) => {
     await strip.screenshot({ path: 'shots/timelapse-filmstrip.png' });
     console.log('saved shots/timelapse-filmstrip.png');
   } finally {
-    if (bots.exitCode === null) spawnSync('taskkill', ['/pid', String(bots.pid), '/T', '/F'], { windowsHide: true });
+    stopProcess(bots);
   }
 });

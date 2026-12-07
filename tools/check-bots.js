@@ -4,10 +4,9 @@
 // The bots must never be rejected: they wait out the cooldown like a page.
 // Usage: node tools/check-bots.js [count] [seconds] [cooldown seconds, default 0]
 const assert = require('node:assert');
-const { spawn, spawnSync } = require('node:child_process');
 const WebSocket = require('ws');
 const { decodeSnapshot } = require('../src/snapshot');
-const { withServerPage, ensureDir } = require('./browser');
+const { withServerPage, ensureDir, runScript, stopProcess } = require('./browser');
 const { waitForBoard } = require('./paint-helpers');
 
 const COUNT = Number(process.argv[2]) || 20;
@@ -41,8 +40,8 @@ withServerPage(async (page, { url, openPage }) => {
   await waitForBoard(page);
   const port = new URL(url).port;
 
-  const bots = spawn('npm', ['run', 'bots', '--', String(COUNT), '--seconds', String(SECONDS), '--seed', '7',
-    '--url', `ws://localhost:${port}/ws`], { shell: true, windowsHide: true });
+  const bots = runScript('scripts/bots.js', [String(COUNT), '--seconds', String(SECONDS), '--seed', '7',
+    '--url', `ws://localhost:${port}/ws`]);
   let botsOut = '';
   bots.stdout.on('data', (d) => { botsOut += d; process.stdout.write(`[bots] ${d}`); });
   bots.stderr.on('data', (d) => process.stdout.write(`[bots] ${d}`));
@@ -88,6 +87,6 @@ withServerPage(async (page, { url, openPage }) => {
     await strip.screenshot({ path: 'shots/bots-filmstrip.png' });
     console.log('saved shots/bots-filmstrip.png');
   } finally {
-    if (bots.exitCode === null) spawnSync('taskkill', ['/pid', String(bots.pid), '/T', '/F'], { windowsHide: true });
+    stopProcess(bots);
   }
 }, { env: { COOLDOWN_SECONDS: String(COOLDOWN) } });

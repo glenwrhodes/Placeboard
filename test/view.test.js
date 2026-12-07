@@ -11,6 +11,15 @@ test('fitView centres the board and fills 92% of the shorter side', () => {
   near(v.y, (600 - 552) / 2, 'y');
 });
 
+test('fitView can keep a strip at the top free for controls', () => {
+  const v = V.fitView(500, 900, 256, 0.92, 60);
+  near(v.scale * 256, 460, 'width is still the shorter side');
+  near(v.y, 60 + (840 - 460) / 2, 'centred below the strip');
+  const wide = V.fitView(1000, 600, 256, 0.92, 60);
+  near(wide.scale * 256, 540 * 0.92, 'height minus the strip is the shorter side');
+  assert.ok(wide.y >= 60, 'board starts below the strip');
+});
+
 test('zoomAt keeps the board point under the cursor fixed', () => {
   const v0 = V.fitView(1000, 800, 256);
   const [px, py] = [612.3, 401.7];

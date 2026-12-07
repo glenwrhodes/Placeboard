@@ -275,17 +275,25 @@ stage.addEventListener('pointerleave', () => {
   updateHover();
 });
 
-function fitToStage() {
+// The Timelapse and Heatmap buttons sit top left and take clicks, so the
+// fitted board starts below them; otherwise, on a narrow window, the squares
+// in the board's top corner couldn't be clicked. (Zoomed in, the board can
+// still be panned anywhere.)
+const CONTROLS_STRIP = 56;
+const fitStage = () => {
   const { w, h } = stageSize();
-  view = fitView(w, h, board.size);
+  return fitView(w, h, board.size, 0.92, CONTROLS_STRIP);
+};
+
+function fitToStage() {
+  view = fitStage();
   minScale = view.scale;
   applyView();
 }
 
 window.addEventListener('resize', () => {
   const zoomedIn = view.scale > minScale * 1.001;
-  const { w, h } = stageSize();
-  minScale = fitView(w, h, board.size).scale;
+  minScale = fitStage().scale;
   if (zoomedIn && view.scale >= minScale) applyView();
   else fitToStage();
 });

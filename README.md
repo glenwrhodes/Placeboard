@@ -108,14 +108,30 @@ npm test
 
 Runs the unit and server tests with Node's built-in test runner. They start
 real servers on free ports with throwaway databases, so nothing else needs to
-be running. The same tests run on GitHub Actions on every push
-(`.github/workflows/ci.yml`).
+be running.
 
-The `tools/` folder has browser checks for development (`check-*.js`, plus
-`measure.js` for load measurements and `measure-history.js` for what a
-timelapse download costs everyone else). They drive headless Chromium with
-Playwright and need a browser installed once with
-`npx playwright install chromium`.
+```sh
+npx playwright install chromium   # once
+npm run check                     # all browser checks
+npm run check -- player heatmap   # just some
+```
+
+Runs the browser checks in `tools/check-*.js` one after another: each starts
+the real server on port 3123 with a throwaway database, drives headless
+Chromium with Playwright, and saves screenshots in `shots/`. They cover
+painting, live sync, zoom, hover, a crowd of bots, the cooldown, the
+timelapse and its player (on 2 million placements), and the heatmap. About
+five minutes in all. With `CI` set, the speed limits in them (how fast a
+scrub seek must be, and so on) get four times the room; what they check for
+correctness stays exact.
+
+Both run on GitHub Actions on every push (`.github/workflows/ci.yml`), as two
+jobs on Ubuntu side by side; the browser job keeps its screenshots as an
+artifact, pass or fail. It's a check only: nothing is released.
+
+`tools/measure.js` (load) and `tools/measure-history.js` (what a timelapse
+download costs everyone else) are measurements, not checks, and stay out of
+CI.
 
 ## How it works
 

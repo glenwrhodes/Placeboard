@@ -2,8 +2,7 @@
 // One page + 20 bots should read 21.
 // Usage: node tools/check-hover.js
 const assert = require('node:assert');
-const { spawn, spawnSync } = require('node:child_process');
-const { withServerPage, ensureDir } = require('./browser');
+const { withServerPage, ensureDir, runScript, stopProcess } = require('./browser');
 const { waitForBoard } = require('./paint-helpers');
 const { PALETTE } = require('../public/board');
 
@@ -63,8 +62,8 @@ withServerPage(async (page, { url, openPage }) => {
   assert.match(await page.locator('#online').innerText(), /^1\s+person here$/);
   console.log('1. alone: "1 person here"');
 
-  const bots = spawn('npm', ['run', 'bots', '--', String(BOTS), '--seconds', String(BOT_SECONDS), '--seed', '11',
-    '--url', `ws://localhost:${port}/ws`], { shell: true, windowsHide: true });
+  const bots = runScript('scripts/bots.js', [String(BOTS), '--seconds', String(BOT_SECONDS), '--seed', '11',
+    '--url', `ws://localhost:${port}/ws`]);
   const botsDone = new Promise((r) => bots.on('exit', r));
   try {
     await waitOnline(page, BOTS + 1);
@@ -137,6 +136,6 @@ withServerPage(async (page, { url, openPage }) => {
     await waitOnline(page, 1);
     console.log('8. bots finished: back to "1 person here"');
   } finally {
-    if (bots.exitCode === null) spawnSync('taskkill', ['/pid', String(bots.pid), '/T', '/F'], { windowsHide: true });
+    stopProcess(bots);
   }
 });
