@@ -33,6 +33,11 @@ browser a random id in a cookie (`pb_id`), so other tabs and reloads wait too,
 and a reloaded page carries on the countdown where it was. Waits survive a
 server restart as well: they're rebuilt from the saved placements.
 
+**▶ Timelapse** (top left) replays the board's whole history from a blank
+canvas: every pixel anyone ever placed, in order, at an even pace, in about
+20 seconds. Then it goes back to the live board, which kept up with new pixels
+meanwhile. **■ Back to live** stops it early.
+
 The outline under the cursor shows the square you're about to paint, with its
 x,y in the bottom-left corner. The top-right shows how many people are on the
 board right now.
@@ -106,6 +111,9 @@ Playwright and need a browser installed once with
 - Every placement is appended to one SQLite table. At start-up the server
   rebuilds the board from it (2 million placements take about a second) and
   then keeps the board in memory.
+- `GET /api/history` is every placement, oldest first, for the timelapse:
+  4 bytes per square (x, y, colour) and 4 for its time, gzipped. The format is
+  in `public/history.js`, which the page and the tests share.
 - A new page connects to `/ws` and first gets the board's size and its
   visitor's cooldown (`waitMs` left, `cooldownMs` in total), then the whole
   board, packed 4 bits per square and compressed (about 2 KB for a blank
@@ -119,7 +127,7 @@ Playwright and need a browser installed once with
 | Folder | What's in it |
 | --- | --- |
 | `src/` | Server: `server.js` (HTTP + WebSocket), `game.js` (board), `store.js` (SQLite), `snapshot.js`, `walker.js` (bot lines), `stats.js` |
-| `public/` | The page: `index.html`, `style.css`, `app.js`, and `board.js` / `view.js`, which the server and tests share |
+| `public/` | The page: `index.html`, `style.css`, `app.js`, and `board.js` / `view.js` / `history.js`, which the server and tests share |
 | `scripts/bots.js` | `npm run bots` |
 | `test/` | `npm test` |
 | `tools/` | Browser checks and measurements for development |

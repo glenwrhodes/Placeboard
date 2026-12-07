@@ -10,6 +10,8 @@ const hoverEl = document.getElementById('hover');
 const coordsEl = document.getElementById('coords');
 const onlineEl = document.getElementById('online');
 const cooldownEl = document.getElementById('cooldown');
+const timelapseBtn = document.getElementById('timelapse');
+const replayInfoEl = document.getElementById('replay-info');
 
 let board = createBoard(SIZE); // replaced when the server tells us its size
 const RGB = PALETTE.map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
@@ -153,7 +155,7 @@ function connect(retryMs = 500) {
       performance.mark('pb:board-received');
       const cells = await decodeBoard(data, board.size);
       board.cells.set(cells);
-      drawAll();
+      if (!replay) drawAll(); // during a timelapse, the live board waits off screen
       performance.measure('pb:draw-all', 'pb:board-received');
       gotBoard = true;
       socket = ws;
@@ -168,7 +170,7 @@ function connect(retryMs = 500) {
       // Everyone's new pixels, ours included, batched: x, y, color, x, y, color, ...
       const p = msg.p;
       for (let i = 0; i + 2 < p.length; i += 3) {
-        if (setPixel(board, p[i], p[i + 1], p[i + 2])) drawCell(p[i], p[i + 1], p[i + 2]);
+        if (setPixel(board, p[i], p[i + 1], p[i + 2]) && !replay) drawCell(p[i], p[i + 1], p[i + 2]);
       }
     } else if (msg.type === 'online') {
       setOnline(msg.count);
@@ -323,13 +325,90 @@ function endPress() {
 }
 
 function placeAt(clientX, clientY) {
-  if (!socket) return;
+  if (!socket || replay) return;
   if (isWaiting()) return nudgeCooldown();
   const cell = screenToCell(canvas.getBoundingClientRect(), clientX, clientY, board.size);
   if (!cell) return;
   // The pixel is drawn when the server sends it back to everyone ('pixels').
   socket.send(JSON.stringify({ type: 'place', x: cell.x, y: cell.y, color: selectedColor }));
 }
+
+// ---- timelapse: the whole history, replayed from a blank board ----
+
+const { decodeHistory, cellX, cellY, cellColor } = window.History;
+const REPLAY_MS = 20000; // the whole history plays in about this long...
+const REPLAY_MIN_MS = 2000; // ...but a short one isn't stretched past 50 a second
+const REPLAY_HOLD_MS = 1000; // the last frame stays up this long
+let replay = null; // { history, index, start, duration, raf, hold }
+
+function setReplayInfo(text) {
+  replayInfoEl.textContent = text;
+  replayInfoEl.hidden = !text;
+}
+
+async function startTimelapse() {
+  timelapseBtn.disabled = true;
+  setReplayInfo('Loading…');
+  let history;
+  try {
+    const res = await fetch('api/history', { cache: 'no-store' });
+    if (!res.ok) throw new Error(`history: HTTP ${res.status}`);
+    history = decodeHistory(await res.arrayBuffer());
+    if (history.size !== board.size) throw new Error('history is for another board size');
+  } catch (err) {
+    console.error(err);
+    setReplayInfo('');
+    timelapseBtn.disabled = false;
+    return;
+  }
+  // Even pace: the same number of placements every frame, however bursty the
+  // real history was.
+  const duration = Math.min(REPLAY_MS, Math.max(REPLAY_MIN_MS, history.count * 20));
+  replay = { history, index: 0, start: performance.now(), duration, raf: 0, hold: 0 };
+  ctx.fillStyle = PALETTE[0];
+  ctx.fillRect(0, 0, board.size, board.size);
+  stage.classList.add('replaying');
+  canvas.dataset.replay = 'playing';
+  timelapseBtn.textContent = '■ Back to live';
+  timelapseBtn.disabled = false;
+  replay.raf = requestAnimationFrame(stepReplay);
+}
+
+function stepReplay(now) {
+  const { history } = replay;
+  const t = Math.min(1, Math.max(0, now - replay.start) / replay.duration);
+  const target = Math.round(history.count * t);
+  for (; replay.index < target; replay.index++) {
+    const v = history.cells[replay.index];
+    drawCell(cellX(v), cellY(v), cellColor(v));
+  }
+  canvas.dataset.replayIndex = String(replay.index);
+  setReplayInfo(`${replay.index.toLocaleString('en')} of ${history.count.toLocaleString('en')} pixels`);
+  if (t < 1) {
+    replay.raf = requestAnimationFrame(stepReplay);
+  } else {
+    canvas.dataset.replay = 'done';
+    replay.hold = setTimeout(stopTimelapse, REPLAY_HOLD_MS);
+  }
+}
+
+// Back to the live board, which kept up with everyone's pixels meanwhile.
+function stopTimelapse() {
+  if (!replay) return;
+  cancelAnimationFrame(replay.raf);
+  clearTimeout(replay.hold);
+  replay = null;
+  drawAll();
+  stage.classList.remove('replaying');
+  delete canvas.dataset.replay;
+  timelapseBtn.textContent = '▶ Timelapse';
+  setReplayInfo('');
+  updateHover();
+}
+
+timelapseBtn.addEventListener('click', () => (replay ? stopTimelapse() : startTimelapse()));
+// The button sits on the stage: keep its presses from becoming board clicks or drags.
+timelapseBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
 
 buildPalette();
 setBoardSize(SIZE);

@@ -5,7 +5,9 @@ const express = require('express');
 const { WebSocketServer } = require('ws');
 const { openStore } = require('./store');
 const { createGame } = require('./game');
+const zlib = require('node:zlib');
 const Board = require('../public/board');
+const { encodeHistory } = require('../public/history');
 const { createStats } = require('./stats');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -118,6 +120,18 @@ function startServer({
   });
   const stats = withStats ? createStats() : null;
   if (stats) app.get('/api/stats', (req, res) => res.json(stats.read(wss.clients.size)));
+
+  // Every placement so far, for the timelapse (format in public/history.js),
+  // gzipped so browsers and fetch() unpack it on their own.
+  app.get('/api/history', (req, res) => {
+    const xs = [], ys = [], colors = [], times = [];
+    store.eachTimedPlacement((x, y, color, placedAt) => {
+      xs.push(x); ys.push(y); colors.push(color); times.push(placedAt);
+    });
+    const body = zlib.gzipSync(encodeHistory({ size, xs, ys, colors, times }), { level: 1 });
+    res.set({ 'Content-Type': 'application/octet-stream', 'Content-Encoding': 'gzip', 'Cache-Control': 'no-store' });
+    res.send(body);
+  });
 
   // How many pages are connected, sent to everyone when it changes. Joins and
   // leaves that land close together (a crowd arriving) share one message.

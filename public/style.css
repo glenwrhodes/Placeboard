@@ -157,6 +157,48 @@ body {
   opacity: 0.35;
 }
 
+/* Top left: the Timelapse button and, while it plays, how far along it is. */
+.replay-bar {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.replay-button {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(27, 30, 38, 0.92);
+  border: 1px solid var(--edge);
+  color: #e8eaf0;
+  font: 600 14px/1.2 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.replay-button:hover {
+  border-color: #4b5160;
+}
+
+.replay-button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.replay-info {
+  position: static;
+}
+
+/* During a timelapse the board is for watching: no outline, no painting. */
+.stage.replaying .hover {
+  visibility: hidden;
+}
+
+.stage.replaying #board {
+  cursor: default;
+}
+
 .palette {
   height: var(--bar-h);
   flex: none;

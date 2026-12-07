@@ -1,5 +1,5 @@
 // SQLite storage. Every placement is appended to one log table; the board,
-// cooldowns (later) and the timelapse (later) are all derived from it.
+// the cooldowns and the timelapse are all derived from it.
 const fs = require('node:fs');
 const path = require('node:path');
 const Database = require('better-sqlite3');
@@ -30,6 +30,7 @@ function openStore(dbPath) {
   const all = db.prepare('SELECT id, x, y, color FROM placements ORDER BY id');
   const count = db.prepare('SELECT COUNT(*) AS n FROM placements');
   const newestFirst = db.prepare('SELECT user_id, placed_at FROM placements ORDER BY id DESC');
+  const timeline = db.prepare('SELECT x, y, color, placed_at FROM placements ORDER BY id').raw();
 
   return {
     // Returns the new placement's id.
@@ -51,6 +52,11 @@ function openStore(dbPath) {
         if (!latest.has(userId)) latest.set(userId, placedAt);
       }
       return [...latest];
+    },
+    // Calls fn(x, y, color, placedAt) for every placement, oldest first
+    // (for the timelapse; rows come back as arrays, which is faster).
+    eachTimedPlacement(fn) {
+      for (const [x, y, color, placedAt] of timeline.iterate()) fn(x, y, color, placedAt);
     },
     countPlacements() {
       return count.get().n;
