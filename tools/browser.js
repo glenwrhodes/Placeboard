@@ -1,7 +1,8 @@
 // Dev helper: runs `npm start` on a spare port with a throwaway database,
 // opens a headless page, runs `fn(page, ctx)`, then cleans everything up.
-// ctx = { url, restartServer() } — restartServer stops and starts the real
-// server process on the same database, like a server restart in production.
+// ctx = { url, restartServer(), openPage(size?) } — restartServer stops and
+// starts the real server process on the same database, like a production
+// restart; openPage opens another visitor's page on the same server.
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -71,11 +72,16 @@ async function withServerPage(fn, { width = 1280, height = 800 } = {}) {
   try {
     await waitFor(() => serverUp(url), 'server to start');
     browser = await chromium.launch({ headless: true, executablePath: findChromium() });
-    const page = await browser.newPage({ viewport: { width, height } });
-    page.on('pageerror', (e) => errors.push(e.message));
-    page.on('console', (m) => m.type() === 'error' && !expectedError(m.text()) && errors.push(m.text()));
-    await page.goto(url);
-    await fn(page, { url, restartServer });
+    // Each page gets its own browser context, so it acts like a separate visitor.
+    const openPage = async (size = { width, height }) => {
+      const p = await browser.newPage({ viewport: size });
+      p.on('pageerror', (e) => errors.push(e.message));
+      p.on('console', (m) => m.type() === 'error' && !expectedError(m.text()) && errors.push(m.text()));
+      await p.goto(url);
+      return p;
+    };
+    const page = await openPage();
+    await fn(page, { url, restartServer, openPage });
   } finally {
     if (browser) await browser.close();
     stopServerProcess(proc);

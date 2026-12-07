@@ -19,9 +19,23 @@ function send(ws, msg) {
   if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
 }
 
+// A client this far behind is dropped; it reconnects and gets a fresh board.
+const MAX_BUFFERED_BYTES = 1024 * 1024;
+
+// Sends one message to every open connection (the sender included).
+function broadcast(wss, msg) {
+  const data = JSON.stringify(msg);
+  for (const ws of wss.clients) {
+    if (ws.readyState !== ws.OPEN) continue;
+    if (ws.bufferedAmount > MAX_BUFFERED_BYTES) ws.terminate();
+    else ws.send(data);
+  }
+}
+
 // Handles one message from a browser. Bad input gets a 'rejected' reply,
-// never an exception.
-function handleMessage(game, ws, raw, isBinary) {
+// never an exception. A successful placement is acknowledged to the sender
+// ('placed') and sent to everyone, sender included ('pixel').
+function handleMessage(game, wss, ws, raw, isBinary) {
   let msg;
   try {
     if (isBinary) throw new Error('binary');
@@ -33,8 +47,9 @@ function handleMessage(game, ws, raw, isBinary) {
 
   const { x, y, color } = msg;
   const result = game.place(ws.userId, x, y, color);
-  if (result.ok) send(ws, { type: 'placed', ...result.placement });
-  else send(ws, { type: 'rejected', reason: result.reason, x, y });
+  if (!result.ok) return send(ws, { type: 'rejected', reason: result.reason, x, y });
+  send(ws, { type: 'placed', ...result.placement });
+  broadcast(wss, { type: 'pixel', ...result.placement });
 }
 
 // Starts HTTP + WebSocket on one port. port 0 picks a free port (tests).
@@ -48,8 +63,10 @@ function startServer({ port = 3000, dbPath = DEFAULT_DB } = {}) {
   wss.on('connection', (ws) => {
     // Temporary per-connection id; a cookie-based id comes with cooldowns.
     ws.userId = crypto.randomUUID();
-    ws.on('message', (raw, isBinary) => handleMessage(game, ws, raw, isBinary));
-    ws.send(game.snapshot()); // first message: the whole board, binary
+    ws.on('message', (raw, isBinary) => handleMessage(game, wss, ws, raw, isBinary));
+    // First message: the whole board, binary. Placements are synchronous, so
+    // every later pixel reaches this socket after the snapshot, none missed.
+    ws.send(game.snapshot());
   });
 
   server.on('close', () => store.close());

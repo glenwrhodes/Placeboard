@@ -79,7 +79,8 @@ function connect(retryMs = 500) {
       return;
     }
     const msg = JSON.parse(e.data);
-    if (msg.type === 'placed') {
+    if (msg.type === 'pixel') {
+      // Anyone's pixel, ours included: the server sends each one to every page.
       if (setPixel(board, msg.x, msg.y, msg.color)) drawCell(msg.x, msg.y, msg.color);
     } else if (msg.type === 'rejected') {
       console.warn('placement rejected:', msg.reason);
@@ -101,7 +102,7 @@ canvas.addEventListener('click', (e) => {
   if (!socket) return;
   const cell = screenToCell(canvas.getBoundingClientRect(), e.clientX, e.clientY, SIZE);
   if (!cell) return;
-  // The pixel is drawn when the server confirms it ('placed').
+  // The pixel is drawn when the server sends it back to everyone ('pixel').
   socket.send(JSON.stringify({ type: 'place', x: cell.x, y: cell.y, color: selectedColor }));
 });
 
