@@ -3,6 +3,8 @@ const { SIZE, PALETTE, createBoard, setPixel, screenToCell } = window.Board;
 const canvas = document.getElementById('board');
 const ctx = canvas.getContext('2d');
 const paletteEl = document.getElementById('palette');
+const stage = document.getElementById('stage');
+const frame = document.getElementById('frame');
 const statusEl = document.getElementById('status');
 
 const board = createBoard(SIZE);
@@ -96,17 +98,98 @@ function connect(retryMs = 500) {
   });
 }
 
-// ---- input ----
+// ---- zoom and pan ----
 
-canvas.addEventListener('click', (e) => {
+const { MAX_SCALE, DRAG_THRESHOLD, fitView, zoomAt, panBy, clampView, wheelFactor } = window.View;
+let view = { scale: 1, x: 0, y: 0 };
+let minScale = 1;
+
+function stageSize() {
+  return { w: stage.clientWidth, h: stage.clientHeight };
+}
+
+function applyView() {
+  const { w, h } = stageSize();
+  view = clampView(view, w, h, SIZE);
+  canvas.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+  const side = SIZE * view.scale;
+  frame.style.transform = `translate(${view.x}px, ${view.y}px)`;
+  frame.style.width = frame.style.height = `${side}px`;
+  canvas.dataset.scale = view.scale.toFixed(3);
+}
+
+function fitToStage() {
+  const { w, h } = stageSize();
+  view = fitView(w, h, SIZE);
+  minScale = view.scale;
+  applyView();
+}
+
+window.addEventListener('resize', () => {
+  const zoomedIn = view.scale > minScale * 1.001;
+  const { w, h } = stageSize();
+  minScale = fitView(w, h, SIZE).scale;
+  if (zoomedIn && view.scale >= minScale) applyView();
+  else fitToStage();
+});
+
+stage.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const r = stage.getBoundingClientRect();
+  view = zoomAt(view, wheelFactor(e.deltaY, e.deltaMode), e.clientX - r.left, e.clientY - r.top, minScale, MAX_SCALE);
+  applyView();
+}, { passive: false });
+
+// ---- input: a press that moves is a drag (pan), one that doesn't is a click ----
+
+let press = null; // { id, startX, startY, lastX, lastY, dragging }
+
+stage.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || press) return;
+  press = { id: e.pointerId, startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, dragging: false };
+  stage.setPointerCapture(e.pointerId);
+});
+
+stage.addEventListener('pointermove', (e) => {
+  if (!press || e.pointerId !== press.id) return;
+  if (!press.dragging && Math.hypot(e.clientX - press.startX, e.clientY - press.startY) > DRAG_THRESHOLD) {
+    press.dragging = true;
+    stage.classList.add('dragging');
+  }
+  if (press.dragging) {
+    view = panBy(view, e.clientX - press.lastX, e.clientY - press.lastY);
+    applyView();
+  }
+  press.lastX = e.clientX;
+  press.lastY = e.clientY;
+});
+
+stage.addEventListener('pointerup', (e) => {
+  if (!press || e.pointerId !== press.id) return;
+  const { dragging, startX, startY } = press;
+  endPress();
+  // Place where the press started: that's the square the user aimed at,
+  // even if the pointer wobbled a few pixels before release.
+  if (!dragging) placeAt(startX, startY);
+});
+
+stage.addEventListener('pointercancel', endPress);
+
+function endPress() {
+  press = null;
+  stage.classList.remove('dragging');
+}
+
+function placeAt(clientX, clientY) {
   if (!socket) return;
-  const cell = screenToCell(canvas.getBoundingClientRect(), e.clientX, e.clientY, SIZE);
+  const cell = screenToCell(canvas.getBoundingClientRect(), clientX, clientY, SIZE);
   if (!cell) return;
   // The pixel is drawn when the server sends it back to everyone ('pixel').
   socket.send(JSON.stringify({ type: 'place', x: cell.x, y: cell.y, color: selectedColor }));
-});
+}
 
 buildPalette();
+fitToStage();
 drawAll();
 setStatus('Connecting…');
 connect();

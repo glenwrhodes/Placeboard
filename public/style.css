@@ -20,25 +20,44 @@ body {
 .stage {
   flex: 1;
   min-height: 0;
-  display: grid;
-  place-items: center;
+  position: relative;
+  overflow: hidden;
+  touch-action: none; /* we handle drags ourselves */
+  cursor: grab;
 }
 
+/* The board is always 256x256 CSS pixels; app.js scales and moves it with a
+   transform (zoom and pan). Pixelated scaling keeps every square sharp. */
 #board {
-  /* 256x256 real pixels, scaled up to fill the space above the palette. */
-  width: min(92vw, calc(100vh - var(--bar-h) - 40px));
-  height: min(92vw, calc(100vh - var(--bar-h) - 40px));
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 256px;
+  height: 256px;
+  transform-origin: 0 0;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
   cursor: crosshair;
-  box-shadow: 0 0 0 1px var(--edge), 0 20px 60px rgba(0, 0, 0, 0.6);
 }
 
-.stage {
-  position: relative;
+/* Outline and shadow sit on an unscaled element behind the board, so they
+   stay thin however far you zoom in. */
+.frame {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  box-shadow: 0 0 0 1px var(--edge), 0 20px 60px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+.stage.dragging,
+.stage.dragging #board {
+  cursor: grabbing;
 }
 
 .status {
+  pointer-events: none;
   position: absolute;
   top: 16px;
   left: 50%;

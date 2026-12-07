@@ -7,12 +7,14 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <main class="stage">
+  <main id="stage" class="stage">
+    <div id="frame" class="frame"></div>
     <canvas id="board" width="256" height="256"></canvas>
     <div id="status" class="status" role="status" hidden></div>
   </main>
   <nav id="palette" class="palette" aria-label="Colours"></nav>
   <script src="board.js"></script>
+  <script src="view.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
