@@ -1,0 +1,115 @@
+# Placeboard
+
+A giant shared pixel canvas. Everyone who opens the page sees the same
+1024×1024 board, picks one of 16 colours and places pixels, and every pixel
+shows up on every other open page straight away. Zoom in with the mouse wheel
+until each square is big, drag to move around, and click to paint.
+
+Built with Node, Express, WebSockets (`ws`) and SQLite (`better-sqlite3`), and
+a plain HTML/CSS/JS front end with no build step.
+
+## Run it
+
+You need **Node.js 22 or newer**.
+
+```sh
+npm install
+npm start
+```
+
+Then open <http://localhost:3000>. Pixels are saved in `data/placeboard.db`,
+so they survive reloads and server restarts.
+
+- **Wheel:** zoom in and out around the cursor
+- **Drag:** move the board
+- **Click:** paint the square under the cursor in the selected colour (a press
+  that moves more than a few pixels is a drag, not a click)
+
+The outline under the cursor shows the square you're about to paint, with its
+x,y in the bottom-left corner. The top-right shows how many people are on the
+board right now.
+
+## Bots
+
+To see a crowd, start the server, then in a second terminal:
+
+```sh
+npm run bots 20
+```
+
+Each bot connects over the same WebSocket a browser uses and draws a
+wandering line in its own colour, 3 pixels a second. Stop them with Ctrl+C.
+
+| Option | Default | |
+| --- | --- | --- |
+| `20` (a number) | 10 | How many bots, 1 to 500 |
+| `--rate 5` | 3 | Pixels per second per bot |
+| `--seconds 30` | until Ctrl+C | Stop after this long |
+| `--seed 42` | random | Same lines every run |
+| `--url ws://host:port/ws` | `ws://localhost:$PORT/ws` | Server to connect to |
+
+Options after the count need `--` so npm passes them on:
+`npm run bots -- 200 --rate 2`. A 1024 board copes with 200 bots
+(about 600 pixels a second) on one ordinary PC.
+
+## Settings
+
+Set these as environment variables before `npm start`.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `PORT` | `3000` | Port for the page and the WebSocket |
+| `BOARD_SIZE` | `1024` | Board width and height in squares, 16 to 4096 |
+| `DB_PATH` | `data/placeboard.db` | SQLite file for the saved pixels |
+| `PLACEBOARD_STATS` | off | `1` adds `GET /api/stats` (load numbers, for development) |
+
+For example, in a POSIX shell: `BOARD_SIZE=256 PORT=4000 npm start`. In
+PowerShell: `$env:BOARD_SIZE=256; npm start`.
+
+To start again with a blank board, stop the server and delete the `data`
+folder. Changing `BOARD_SIZE` keeps the saved pixels that still fit.
+
+## Tests
+
+```sh
+npm test
+```
+
+Runs the unit and server tests with Node's built-in test runner. They start
+real servers on free ports with throwaway databases, so nothing else needs to
+be running. The same tests run on GitHub Actions on every push
+(`.github/workflows/ci.yml`).
+
+The `tools/` folder has browser checks for development (`check-*.js`, plus
+`measure.js` for load measurements). They drive headless Chromium with
+Playwright and need a browser installed once with
+`npx playwright install chromium`.
+
+## How it works
+
+- Every placement is appended to one SQLite table. At start-up the server
+  rebuilds the board from it (2 million placements take about a second) and
+  then keeps the board in memory.
+- A new page connects to `/ws` and first gets the board's size, then the whole
+  board, packed 4 bits per square and compressed (about 2 KB for a blank
+  board, at most 512 KB).
+- A click sends `{ type: "place", x, y, color }`. The server checks it, saves
+  it, confirms it to the sender, and sends new pixels to every page in
+  batches every 50 ms.
+
+| Folder | What's in it |
+| --- | --- |
+| `src/` | Server: `server.js` (HTTP + WebSocket), `game.js` (board), `store.js` (SQLite), `snapshot.js`, `walker.js` (bot lines), `stats.js` |
+| `public/` | The page: `index.html`, `style.css`, `app.js`, and `board.js` / `view.js`, which the server and tests share |
+| `scripts/bots.js` | `npm run bots` |
+| `test/` | `npm test` |
+| `tools/` | Browser checks and measurements for development |
+
+## Browsers
+
+Any current Chrome, Edge, Firefox or Safari (Safari 16.4 or newer: the page
+uses `DecompressionStream` to unpack the board).
+
+## Copyright
+
+© 2026 Tiny Moosh Games Inc. All rights reserved.

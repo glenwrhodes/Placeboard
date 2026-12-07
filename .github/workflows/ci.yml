@@ -1,0 +1,27 @@
+name: CI
+
+# Installs from the lockfile and runs the tests on a clean Ubuntu runner on
+# every push. A check only: Placeboard is a web app, so nothing is released.
+on:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Test
+        run: npm test
