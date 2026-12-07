@@ -35,7 +35,8 @@ const serverUp = (url) => fetch(url).then((r) => r.ok, () => false);
 
 function startServerProcess(dbPath, extraEnv = {}) {
   const proc = spawn('npm', ['start'], {
-    env: { ...process.env, PORT: String(PORT), DB_PATH: dbPath, ...extraEnv },
+    // The checks paint many pixels quickly, so no cooldown unless one asks for it.
+    env: { ...process.env, PORT: String(PORT), DB_PATH: dbPath, COOLDOWN_SECONDS: '0', ...extraEnv },
     shell: true,
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'inherit'],

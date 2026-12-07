@@ -11,8 +11,34 @@ const { createStats } = require('./stats');
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const DEFAULT_DB = path.join(__dirname, '..', 'data', 'placeboard.db');
 
+// Each browser gets a random visitor id in a cookie on its first visit; the
+// WebSocket sends it back, and cooldowns belong to that id. So two tabs in one
+// browser share a cooldown, and reloading the page doesn't skip it.
+const ID_COOKIE = 'pb_id';
+const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ID_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
+
+const COOLDOWN_SECONDS = 5;
+
+// The visitor id from a Cookie header, or null if missing or malformed.
+function readVisitorId(cookieHeader) {
+  for (const part of (cookieHeader || '').split(';')) {
+    const eq = part.indexOf('=');
+    if (eq < 0 || part.slice(0, eq).trim() !== ID_COOKIE) continue;
+    const id = part.slice(eq + 1).trim();
+    return ID_PATTERN.test(id) ? id : null;
+  }
+  return null;
+}
+
 function createApp() {
   const app = express();
+  app.use((req, res, next) => {
+    if (!readVisitorId(req.headers.cookie)) {
+      res.cookie(ID_COOKIE, crypto.randomUUID(), { httpOnly: true, sameSite: 'lax', maxAge: ID_MAX_AGE_MS, path: '/' });
+    }
+    next();
+  });
   app.use(express.static(PUBLIC_DIR));
   return app;
 }
@@ -58,17 +84,28 @@ function handleMessage({ game, stats, queuePixel }, ws, raw, isBinary) {
 
   const { x, y, color } = msg;
   const result = game.place(ws.userId, x, y, color);
-  if (!result.ok) return send(ws, { type: 'rejected', reason: result.reason, x, y });
+  if (!result.ok) {
+    const reply = { type: 'rejected', reason: result.reason, x, y };
+    if (result.reason === 'cooldown') reply.waitMs = result.waitMs;
+    return send(ws, reply);
+  }
   if (stats) stats.countPlacement();
-  send(ws, { type: 'placed', ...result.placement });
+  // waitMs: how long until this visitor may place again.
+  send(ws, { type: 'placed', ...result.placement, waitMs: result.waitMs });
   queuePixel(result.placement);
 }
 
 // Starts HTTP + WebSocket on one port. port 0 picks a free port (tests).
-function startServer({ port = 3000, dbPath = DEFAULT_DB, size = Board.SIZE, withStats = false } = {}) {
+// cooldownSeconds: wait between one visitor's pixels; 0 turns it off.
+function startServer({
+  port = 3000, dbPath = DEFAULT_DB, size = Board.SIZE, withStats = false, cooldownSeconds = COOLDOWN_SECONDS,
+} = {}) {
   if (!Number.isInteger(size) || size < 16 || size > 4096) throw new Error(`board size must be 16 to 4096, got ${size}`);
+  if (!(cooldownSeconds >= 0 && cooldownSeconds <= 86400)) {
+    throw new Error(`cooldown must be 0 to 86400 seconds, got ${cooldownSeconds}`);
+  }
   const store = openStore(dbPath);
-  const game = createGame({ store, size });
+  const game = createGame({ store, size, cooldownMs: Math.round(cooldownSeconds * 1000) });
   const app = createApp();
   const server = http.createServer(app);
   const wss = new WebSocketServer({
@@ -117,9 +154,10 @@ function startServer({ port = 3000, dbPath = DEFAULT_DB, size = Board.SIZE, with
   };
   const ctx = { game, stats, queuePixel };
 
-  wss.on('connection', (ws) => {
-    // Temporary per-connection id; a cookie-based id comes with cooldowns.
-    ws.userId = crypto.randomUUID();
+  wss.on('connection', (ws, req) => {
+    // The visitor id from the page's cookie. A client without one (a script
+    // that never loaded the page) gets an id for this connection only.
+    ws.userId = readVisitorId(req.headers.cookie) || crypto.randomUUID();
     ws.on('message', (raw, isBinary) => handleMessage(ctx, ws, raw, isBinary));
     ws.on('close', scheduleOnlineCount);
     // First the board's size, then the whole board, binary (packed and
@@ -157,12 +195,13 @@ if (require.main === module) {
   const dbPath = process.env.DB_PATH || DEFAULT_DB;
   const size = process.env.BOARD_SIZE ? Number(process.env.BOARD_SIZE) : Board.SIZE;
   const withStats = process.env.PLACEBOARD_STATS === '1';
-  startServer({ port, dbPath, size, withStats }).then(({ server, close }) => {
-    console.log(`Placeboard running at http://localhost:${server.address().port} (${size}x${size} board)`);
+  const cooldownSeconds = process.env.COOLDOWN_SECONDS ? Number(process.env.COOLDOWN_SECONDS) : COOLDOWN_SECONDS;
+  startServer({ port, dbPath, size, withStats, cooldownSeconds }).then(({ server, close }) => {
+    console.log(`Placeboard running at http://localhost:${server.address().port} (${size}x${size} board, ${cooldownSeconds}s cooldown)`);
     const stop = () => close().then(() => process.exit(0));
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
   });
 }
 
-module.exports = { createApp, startServer };
+module.exports = { createApp, startServer, readVisitorId };

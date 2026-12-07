@@ -5,7 +5,8 @@ const { tempDbPath, connectClient } = require('./helpers');
 
 async function setup(t) {
   const { dbPath, cleanup } = tempDbPath();
-  const s = await startServer({ port: 0, dbPath, size: 256 });
+  // These tests place many pixels from one page, so no cooldown here.
+  const s = await startServer({ port: 0, dbPath, size: 256, cooldownSeconds: 0 });
   const clients = [];
   t.after(async () => {
     for (const c of clients) c.ws.close();

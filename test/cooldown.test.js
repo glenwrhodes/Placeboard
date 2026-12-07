@@ -1,0 +1,147 @@
+const { test } = require('node:test');
+const assert = require('node:assert');
+const crypto = require('node:crypto');
+const Board = require('../public/board');
+const { openStore } = require('../src/store');
+const { createGame } = require('../src/game');
+const { startServer, readVisitorId } = require('../src/server');
+const { tempDbPath, connectClient } = require('./helpers');
+
+// ---- the rule itself (game.js) ----
+
+test('a second pixel inside the cooldown is rejected, not saved, and says how long to wait', () => {
+  const store = openStore(':memory:');
+  const game = createGame({ store, size: 256, cooldownMs: 5000 });
+  assert.strictEqual(game.place('u', 1, 1, 4, 1000).waitMs, 5000);
+  assert.deepStrictEqual(game.place('u', 2, 2, 4, 3000), { ok: false, reason: 'cooldown', waitMs: 3000 });
+  assert.strictEqual(Board.getPixel(game.board, 2, 2), 0);
+  assert.strictEqual(store.countPlacements(), 1);
+  assert.strictEqual(game.place('other', 2, 2, 4, 3000).ok, true, 'another user is not held up');
+  assert.strictEqual(game.place('u', 2, 2, 5, 6000).ok, true, 'allowed again once the time is up');
+});
+
+test('a bad request during the cooldown is reported as bad, and does not restart the wait', () => {
+  const game = createGame({ store: openStore(':memory:'), size: 256, cooldownMs: 5000 });
+  game.place('u', 1, 1, 4, 1000);
+  assert.strictEqual(game.place('u', 999, 1, 4, 2000).reason, 'bad-cell');
+  assert.strictEqual(game.place('u', 3, 3, 4, 6000).ok, true);
+});
+
+test('cooldown 0 means no waiting', () => {
+  const game = createGame({ store: openStore(':memory:'), size: 256, cooldownMs: 0 });
+  for (let i = 0; i < 5; i++) assert.strictEqual(game.place('u', i, 0, 4, 1000).ok, true);
+});
+
+// ---- the visitor cookie ----
+
+test('readVisitorId takes only a well-formed pb_id', () => {
+  const id = crypto.randomUUID();
+  assert.strictEqual(readVisitorId(`a=1; pb_id=${id}; b=2`), id);
+  assert.strictEqual(readVisitorId(undefined), null);
+  assert.strictEqual(readVisitorId('pb_id=admin'), null);
+  assert.strictEqual(readVisitorId(`xpb_id=${id}`), null);
+});
+
+async function start(t, opts = {}) {
+  const { dbPath, cleanup } = tempDbPath();
+  const s = await startServer({ port: 0, dbPath, size: 256, ...opts });
+  const clients = [];
+  t.after(async () => {
+    for (const c of clients) c.ws.close();
+    await s.close();
+    cleanup();
+  });
+  const port = s.server.address().port;
+  const join = async (visitorId) => {
+    const c = connectClient(port, { visitorId });
+    clients.push(c);
+    await c.next(); // board
+    return c;
+  };
+  return { port, join };
+}
+
+// Next reply to our own placement, skipping the pixel batches everyone gets.
+async function reply(c) {
+  for (;;) {
+    const m = await c.next();
+    if (m.type !== 'pixel') return m;
+  }
+}
+
+test('the page hands out a visitor cookie once, and keeps it', async (t) => {
+  const { port } = await start(t);
+  const first = await fetch(`http://localhost:${port}/`);
+  const set = first.headers.get('set-cookie');
+  assert.match(set, /^pb_id=[0-9a-f-]{36};/);
+  assert.match(set, /HttpOnly/);
+  assert.match(set, /SameSite=Lax/);
+  const cookie = set.split(';')[0];
+  const again = await fetch(`http://localhost:${port}/`, { headers: { Cookie: cookie } });
+  assert.strictEqual(again.headers.get('set-cookie'), null, 'not replaced when sent back');
+});
+
+// ---- over the WebSocket ----
+
+test('clicking twice quickly places only the first pixel', async (t) => {
+  const { join } = await start(t); // the default 5 s cooldown
+  const me = await join(crypto.randomUUID());
+  const watcher = await join(crypto.randomUUID());
+
+  me.send({ type: 'place', x: 10, y: 10, color: 4 });
+  me.send({ type: 'place', x: 11, y: 10, color: 4 });
+  const first = await reply(me);
+  assert.strictEqual(first.type, 'placed');
+  assert.strictEqual(first.waitMs, 5000);
+  const second = await reply(me);
+  assert.strictEqual(second.type, 'rejected');
+  assert.strictEqual(second.reason, 'cooldown');
+  assert.ok(second.waitMs > 4000 && second.waitMs <= 5000, `wait ${second.waitMs} ms`);
+
+  // Other pages see the first pixel and nothing else.
+  assert.deepStrictEqual(await watcher.next(), { type: 'pixel', x: 10, y: 10, color: 4 });
+  await assert.rejects(watcher.next(200), /timed out/);
+});
+
+test('two tabs with the same cookie share one cooldown; another visitor does not', async (t) => {
+  const { join } = await start(t);
+  const id = crypto.randomUUID();
+  const tab1 = await join(id);
+  const tab2 = await join(id);
+  const someoneElse = await join(crypto.randomUUID());
+
+  tab1.send({ type: 'place', x: 1, y: 1, color: 4 });
+  assert.strictEqual((await reply(tab1)).type, 'placed');
+  tab2.send({ type: 'place', x: 2, y: 1, color: 4 });
+  assert.strictEqual((await reply(tab2)).reason, 'cooldown', 'the other tab waits too');
+  someoneElse.send({ type: 'place', x: 3, y: 1, color: 4 });
+  assert.strictEqual((await reply(someoneElse)).type, 'placed');
+});
+
+test('reconnecting with the same cookie does not skip the cooldown', async (t) => {
+  const { join } = await start(t);
+  const id = crypto.randomUUID();
+  const before = await join(id);
+  before.send({ type: 'place', x: 1, y: 1, color: 4 });
+  await reply(before);
+  before.ws.close();
+  const after = await join(id);
+  after.send({ type: 'place', x: 2, y: 1, color: 4 });
+  assert.strictEqual((await reply(after)).reason, 'cooldown');
+});
+
+test('once the cooldown is over the next pixel is placed', async (t) => {
+  const { join } = await start(t, { cooldownSeconds: 0.2 });
+  const me = await join(crypto.randomUUID());
+  me.send({ type: 'place', x: 1, y: 1, color: 4 });
+  assert.strictEqual((await reply(me)).waitMs, 200);
+  await new Promise((r) => setTimeout(r, 250));
+  me.send({ type: 'place', x: 2, y: 1, color: 4 });
+  assert.strictEqual((await reply(me)).type, 'placed');
+});
+
+test('silly cooldowns are refused', () => {
+  for (const cooldownSeconds of [-1, NaN, 100000]) {
+    assert.throws(() => startServer({ port: 0, dbPath: ':memory:', cooldownSeconds }), /cooldown/);
+  }
+});

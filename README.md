@@ -25,6 +25,11 @@ so they survive reloads and server restarts.
 - **Click:** paint the square under the cursor in the selected colour (a press
   that moves more than a few pixels is a drag, not a click)
 
+After placing a pixel you wait 5 seconds before the next one. A click during
+the wait does nothing. The wait belongs to your browser, not the tab: the page
+gives each browser a random id in a cookie (`pb_id`), so other tabs and
+reloads wait too.
+
 The outline under the cursor shows the square you're about to paint, with its
 x,y in the bottom-left corner. The top-right shows how many people are on the
 board right now.
@@ -52,6 +57,10 @@ Options after the count need `--` so npm passes them on:
 `npm run bots -- 200 --rate 2`. A 1024 board copes with 200 bots
 (about 600 pixels a second) on one ordinary PC.
 
+Bots don't wait out the cooldown yet, so with the default 5 seconds most of
+their pixels are rejected. Start the server with `COOLDOWN_SECONDS=0` to watch
+them draw.
+
 ## Settings
 
 Set these as environment variables before `npm start`.
@@ -61,6 +70,7 @@ Set these as environment variables before `npm start`.
 | `PORT` | `3000` | Port for the page and the WebSocket |
 | `BOARD_SIZE` | `1024` | Board width and height in squares, 16 to 4096 |
 | `DB_PATH` | `data/placeboard.db` | SQLite file for the saved pixels |
+| `COOLDOWN_SECONDS` | `5` | Wait between one visitor's pixels; `0` turns it off |
 | `PLACEBOARD_STATS` | off | `1` adds `GET /api/stats` (load numbers, for development) |
 
 For example, in a POSIX shell: `BOARD_SIZE=256 PORT=4000 npm start`. In
@@ -93,9 +103,11 @@ Playwright and need a browser installed once with
 - A new page connects to `/ws` and first gets the board's size, then the whole
   board, packed 4 bits per square and compressed (about 2 KB for a blank
   board, at most 512 KB).
-- A click sends `{ type: "place", x, y, color }`. The server checks it, saves
-  it, confirms it to the sender, and sends new pixels to every page in
-  batches every 50 ms.
+- A click sends `{ type: "place", x, y, color }`. The server checks it
+  (square, colour, cooldown), saves it, confirms it to the sender with
+  `waitMs` until the next pixel is allowed, and sends new pixels to every page
+  in batches every 50 ms. A click during the cooldown gets
+  `{ type: "rejected", reason: "cooldown", waitMs }`.
 
 | Folder | What's in it |
 | --- | --- |

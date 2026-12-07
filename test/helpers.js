@@ -13,8 +13,10 @@ function tempDbPath() {
 // Opens a WebSocket client and queues incoming messages so tests can await them in order.
 // 'online' count messages are kept out of the queue: the latest is in
 // client.online, and waitOnline(n) waits until the count reads n.
-function connectClient(port) {
-  const ws = new WebSocket(`ws://localhost:${port}/ws`);
+// visitorId sends a pb_id cookie, like a browser that has loaded the page.
+function connectClient(port, { visitorId } = {}) {
+  const headers = visitorId ? { Cookie: `pb_id=${visitorId}` } : {};
+  const ws = new WebSocket(`ws://localhost:${port}/ws`, { headers });
   const queue = [];
   const waiters = [];
   const client = { online: undefined };
