@@ -21,6 +21,11 @@ function createGame({ store, size = Board.SIZE, cooldownMs = 0 }) {
     for (const [userId, t] of readyAt) if (t <= now) readyAt.delete(userId);
   }
 
+  // How long this user must still wait before their next pixel; 0 if ready.
+  function waitMs(userId, now = Date.now()) {
+    return Math.max(0, (readyAt.get(userId) || 0) - now);
+  }
+
   function place(userId, x, y, color, now = Date.now()) {
     if (!Board.isValidCell(board, x, y)) return { ok: false, reason: 'bad-cell' };
     if (!Board.isValidColor(color)) return { ok: false, reason: 'bad-color' };
@@ -47,7 +52,7 @@ function createGame({ store, size = Board.SIZE, cooldownMs = 0 }) {
     return encodeSnapshot(board.cells);
   }
 
-  return { board, place, snapshot, encodedSnapshot };
+  return { board, cooldownMs, place, waitMs, snapshot, encodedSnapshot };
 }
 
 module.exports = { createGame };

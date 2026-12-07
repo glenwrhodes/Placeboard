@@ -12,7 +12,8 @@ function tempDbPath() {
 
 // Opens a WebSocket client and queues incoming messages so tests can await them in order.
 // 'online' count messages are kept out of the queue: the latest is in
-// client.online, and waitOnline(n) waits until the count reads n.
+// client.online, and waitOnline(n) waits until the count reads n. The
+// 'cooldown' message sent on connect is kept in client.cooldown instead.
 // visitorId sends a pb_id cookie, like a browser that has loaded the page.
 function connectClient(port, { visitorId } = {}) {
   const headers = visitorId ? { Cookie: `pb_id=${visitorId}` } : {};
@@ -28,6 +29,10 @@ function connectClient(port, { visitorId } = {}) {
       : JSON.parse(data.toString());
     if (msg.type === 'board') {
       client.size = msg.size; // always sent just before the board itself
+      return;
+    }
+    if (msg.type === 'cooldown') {
+      client.cooldown = msg; // sent once on connect; tests read it from here
       return;
     }
     if (msg.type === 'online') {

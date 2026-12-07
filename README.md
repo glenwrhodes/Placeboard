@@ -25,10 +25,12 @@ so they survive reloads and server restarts.
 - **Click:** paint the square under the cursor in the selected colour (a press
   that moves more than a few pixels is a drag, not a click)
 
-After placing a pixel you wait 5 seconds before the next one. A click during
-the wait does nothing. The wait belongs to your browser, not the tab: the page
-gives each browser a random id in a cookie (`pb_id`), so other tabs and
-reloads wait too.
+After placing a pixel you wait 5 seconds before the next one. The pill above
+the palette counts it down ("Next pixel in 4s", then "Ready"), and the outline
+under the cursor goes faint until then; a click during the wait just shakes
+the pill. The wait belongs to your browser, not the tab: the page gives each
+browser a random id in a cookie (`pb_id`), so other tabs and reloads wait too,
+and a reloaded page carries on the countdown where it was.
 
 The outline under the cursor shows the square you're about to paint, with its
 x,y in the bottom-left corner. The top-right shows how many people are on the
@@ -100,7 +102,8 @@ Playwright and need a browser installed once with
 - Every placement is appended to one SQLite table. At start-up the server
   rebuilds the board from it (2 million placements take about a second) and
   then keeps the board in memory.
-- A new page connects to `/ws` and first gets the board's size, then the whole
+- A new page connects to `/ws` and first gets the board's size and its
+  visitor's cooldown (`waitMs` left, `cooldownMs` in total), then the whole
   board, packed 4 bits per square and compressed (about 2 KB for a blank
   board, at most 512 KB).
 - A click sends `{ type: "place", x, y, color }`. The server checks it

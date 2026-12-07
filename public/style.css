@@ -124,6 +124,39 @@ body {
   left: 16px;
 }
 
+/* "Ready" or "Next pixel in 4s", bottom centre just above the palette.
+   Centred with margins rather than a transform, so the nudge animation is free
+   to use transform. */
+.cooldown {
+  bottom: 16px;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: fit-content;
+  font-weight: 600;
+}
+
+.cooldown.ready {
+  color: #4ade80;
+}
+
+/* A click while waiting: a quick shake to say "not yet". */
+.cooldown.nudge {
+  animation: nudge 300ms ease;
+}
+
+@keyframes nudge {
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(3px); }
+}
+
+/* While waiting, the outline fades: you can look, but not paint yet. */
+.hover.waiting {
+  opacity: 0.35;
+}
+
 .palette {
   height: var(--bar-h);
   flex: none;

@@ -165,6 +165,10 @@ function startServer({
     // synchronous, so every later pixel reaches this socket after the
     // snapshot, none missed.
     send(ws, { type: 'board', size });
+    // This visitor's cooldown as it stands, so a reload picks the countdown up
+    // where it was. cooldownMs 0 means there is no cooldown at all. Sent before
+    // the board, so it's known by the time the board is.
+    send(ws, { type: 'cooldown', waitMs: game.waitMs(ws.userId), cooldownMs: game.cooldownMs });
     ws.send(game.encodedSnapshot(), () => { ws.boardSent = true; });
     // A new page needs the count even if it hasn't changed since the last send.
     send(ws, { type: 'online', count: wss.clients.size });

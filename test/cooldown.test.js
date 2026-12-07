@@ -145,3 +145,22 @@ test('silly cooldowns are refused', () => {
     assert.throws(() => startServer({ port: 0, dbPath: ':memory:', cooldownSeconds }), /cooldown/);
   }
 });
+
+test('on connect a page is told its wait as it stands, so a reload keeps the countdown', async (t) => {
+  const { join } = await start(t);
+  const id = crypto.randomUUID();
+  const fresh = await join(id);
+  assert.deepStrictEqual(fresh.cooldown, { type: 'cooldown', waitMs: 0, cooldownMs: 5000 }, 'ready at first');
+  fresh.send({ type: 'place', x: 1, y: 1, color: 4 });
+  await reply(fresh);
+  const reloaded = await join(id);
+  assert.ok(reloaded.cooldown.waitMs > 4000 && reloaded.cooldown.waitMs <= 5000, `wait ${reloaded.cooldown.waitMs} ms`);
+  const stranger = await join(crypto.randomUUID());
+  assert.strictEqual(stranger.cooldown.waitMs, 0);
+});
+
+test('with the cooldown off, pages are told cooldownMs 0', async (t) => {
+  const { join } = await start(t, { cooldownSeconds: 0 });
+  const c = await join(crypto.randomUUID());
+  assert.deepStrictEqual(c.cooldown, { type: 'cooldown', waitMs: 0, cooldownMs: 0 });
+});

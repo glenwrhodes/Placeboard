@@ -9,6 +9,7 @@ const statusEl = document.getElementById('status');
 const hoverEl = document.getElementById('hover');
 const coordsEl = document.getElementById('coords');
 const onlineEl = document.getElementById('online');
+const cooldownEl = document.getElementById('cooldown');
 
 let board = createBoard(SIZE); // replaced when the server tells us its size
 const RGB = PALETTE.map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
@@ -80,6 +81,45 @@ function setOnline(count) {
   onlineEl.dataset.count = String(count);
 }
 
+// ---- cooldown: "Ready" or "Next pixel in 4s" ----
+
+// The server says how long to wait (waitMs), never a clock time, so a page
+// with a wrong clock still counts down right. performance.now() can't jump.
+let readyAt = 0;
+let cooldownTimer = null;
+
+const isWaiting = () => performance.now() < readyAt;
+
+function formatWait(ms) {
+  const s = Math.ceil(ms / 1000);
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function setWait(ms) {
+  readyAt = performance.now() + ms;
+  renderCooldown();
+}
+
+// Redraws the pill and the outline, then again when the shown second changes.
+function renderCooldown() {
+  clearTimeout(cooldownTimer);
+  const left = readyAt - performance.now();
+  const waiting = left > 0;
+  cooldownEl.textContent = waiting ? `Next pixel in ${formatWait(left)}` : 'Ready';
+  cooldownEl.classList.toggle('ready', !waiting);
+  cooldownEl.dataset.state = waiting ? 'waiting' : 'ready';
+  hoverEl.classList.toggle('waiting', waiting);
+  if (waiting) cooldownTimer = setTimeout(renderCooldown, (left % 1000) + 5);
+}
+
+// A click during the wait: shake the pill instead of asking the server.
+function nudgeCooldown() {
+  cooldownEl.classList.remove('nudge');
+  void cooldownEl.offsetWidth; // restart the animation
+  cooldownEl.classList.add('nudge');
+}
+cooldownEl.addEventListener('animationend', () => cooldownEl.classList.remove('nudge'));
+
 // ---- connection ----
 
 // The board arrives as 4 bits per square, deflated (see src/snapshot.js).
@@ -132,14 +172,26 @@ function connect(retryMs = 500) {
       }
     } else if (msg.type === 'online') {
       setOnline(msg.count);
+    } else if (msg.type === 'cooldown') {
+      // Sent on connect: this visitor's wait as it stands (a reload keeps it).
+      cooldownEl.hidden = msg.cooldownMs === 0; // no cooldown, nothing to show
+      setWait(msg.waitMs);
+    } else if (msg.type === 'placed') {
+      setWait(msg.waitMs);
     } else if (msg.type === 'rejected') {
-      console.warn('placement rejected:', msg.reason);
+      if (msg.reason === 'cooldown') {
+        setWait(msg.waitMs); // e.g. another tab of ours just placed one
+        nudgeCooldown();
+      } else {
+        console.warn('placement rejected:', msg.reason);
+      }
     }
   }
 
   ws.addEventListener('close', () => {
     if (socket === ws) socket = null;
     setOnline(null); // unknown until we're back
+    cooldownEl.hidden = true; // the server tells us again when we're back
     canvas.dataset.ready = 'false';
     setStatus('Reconnecting…');
     const next = gotBoard ? 500 : Math.min(retryMs * 2, 8000);
@@ -272,6 +324,7 @@ function endPress() {
 
 function placeAt(clientX, clientY) {
   if (!socket) return;
+  if (isWaiting()) return nudgeCooldown();
   const cell = screenToCell(canvas.getBoundingClientRect(), clientX, clientY, board.size);
   if (!cell) return;
   // The pixel is drawn when the server sends it back to everyone ('pixels').
