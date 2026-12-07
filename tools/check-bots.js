@@ -1,7 +1,8 @@
 // Browser check for a crowd: one page open, `npm run bots` with 20 bots.
 // Takes screenshots as the board fills, then checks the page's board matches
 // the server's exactly.
-// Usage: node tools/check-bots.js [count] [seconds]
+// The bots must never be rejected: they wait out the cooldown like a page.
+// Usage: node tools/check-bots.js [count] [seconds] [cooldown seconds, default 0]
 const assert = require('node:assert');
 const { spawn, spawnSync } = require('node:child_process');
 const WebSocket = require('ws');
@@ -11,6 +12,7 @@ const { waitForBoard } = require('./paint-helpers');
 
 const COUNT = Number(process.argv[2]) || 20;
 const SECONDS = Number(process.argv[3]) || 24;
+const COOLDOWN = Number(process.argv[4]) || 0;
 const FRAMES_AT = [3, 8, 14, SECONDS - 2]; // seconds after the bots start
 const SIZE = { width: 900, height: 760 };
 
@@ -41,7 +43,8 @@ withServerPage(async (page, { url, openPage }) => {
 
   const bots = spawn('npm', ['run', 'bots', '--', String(COUNT), '--seconds', String(SECONDS), '--seed', '7',
     '--url', `ws://localhost:${port}/ws`], { shell: true, windowsHide: true });
-  bots.stdout.on('data', (d) => process.stdout.write(`[bots] ${d}`));
+  let botsOut = '';
+  bots.stdout.on('data', (d) => { botsOut += d; process.stdout.write(`[bots] ${d}`); });
   bots.stderr.on('data', (d) => process.stdout.write(`[bots] ${d}`));
   const botsDone = new Promise((r) => bots.on('exit', r));
 
@@ -63,6 +66,10 @@ withServerPage(async (page, { url, openPage }) => {
     await botsDone;
     await page.waitForTimeout(300); // let the last pixels arrive
 
+    const lastReport = botsOut.trim().split(/\r?\n/).filter((l) => l.includes('rejected')).at(-1);
+    assert.match(lastReport, /rejected 0$/, 'no bot pixel was rejected');
+    console.log(`bots' final report: ${lastReport.trim()}`);
+
     // The page, which only ever got live updates, matches the server exactly.
     const server = await serverBoard(port);
     const pageCells = await page.evaluate(() => Array.from(board.cells));
@@ -83,4 +90,4 @@ withServerPage(async (page, { url, openPage }) => {
   } finally {
     if (bots.exitCode === null) spawnSync('taskkill', ['/pid', String(bots.pid), '/T', '/F'], { windowsHide: true });
   }
-});
+}, { env: { COOLDOWN_SECONDS: String(COOLDOWN) } });

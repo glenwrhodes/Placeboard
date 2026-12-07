@@ -10,11 +10,19 @@ const { encodeSnapshot } = require('./snapshot');
 // Expired cooldowns are swept out of memory every this many placements.
 const SWEEP_EVERY = 1000;
 
-function createGame({ store, size = Board.SIZE, cooldownMs = 0 }) {
+function createGame({ store, size = Board.SIZE, cooldownMs = 0, now = Date.now() }) {
   const board = Board.createBoard(size);
   store.eachPlacement(({ x, y, color }) => Board.setPixel(board, x, y, color));
 
-  const readyAt = new Map(); // userId -> time the next pixel is allowed
+  // userId -> time the next pixel is allowed. Rebuilt from the log too, so a
+  // server restart doesn't let anyone skip their wait. If the clock went back
+  // across the restart, no wait is longer than one cooldown from now.
+  const readyAt = new Map();
+  if (cooldownMs > 0) {
+    for (const [userId, placedAt] of store.lastPlacementsSince(now - cooldownMs)) {
+      readyAt.set(userId, Math.min(placedAt + cooldownMs, now + cooldownMs));
+    }
+  }
   let sinceSweep = 0;
 
   function sweep(now) {
@@ -24,6 +32,13 @@ function createGame({ store, size = Board.SIZE, cooldownMs = 0 }) {
   // How long this user must still wait before their next pixel; 0 if ready.
   function waitMs(userId, now = Date.now()) {
     return Math.max(0, (readyAt.get(userId) || 0) - now);
+  }
+
+  // How many users are waiting right now (the start-up line reports it).
+  function waitingCount(now = Date.now()) {
+    let n = 0;
+    for (const t of readyAt.values()) if (t > now) n++;
+    return n;
   }
 
   function place(userId, x, y, color, now = Date.now()) {
@@ -52,7 +67,7 @@ function createGame({ store, size = Board.SIZE, cooldownMs = 0 }) {
     return encodeSnapshot(board.cells);
   }
 
-  return { board, cooldownMs, place, waitMs, snapshot, encodedSnapshot };
+  return { board, cooldownMs, place, waitMs, waitingCount, snapshot, encodedSnapshot };
 }
 
 module.exports = { createGame };

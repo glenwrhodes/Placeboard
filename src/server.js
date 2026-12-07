@@ -200,8 +200,10 @@ if (require.main === module) {
   const size = process.env.BOARD_SIZE ? Number(process.env.BOARD_SIZE) : Board.SIZE;
   const withStats = process.env.PLACEBOARD_STATS === '1';
   const cooldownSeconds = process.env.COOLDOWN_SECONDS ? Number(process.env.COOLDOWN_SECONDS) : COOLDOWN_SECONDS;
-  startServer({ port, dbPath, size, withStats, cooldownSeconds }).then(({ server, close }) => {
+  startServer({ port, dbPath, size, withStats, cooldownSeconds }).then(({ server, game, close }) => {
     console.log(`Placeboard running at http://localhost:${server.address().port} (${size}x${size} board, ${cooldownSeconds}s cooldown)`);
+    const waiting = game.waitingCount();
+    if (waiting > 0) console.log(`${waiting} visitors still cooling down from before the restart`);
     const stop = () => close().then(() => process.exit(0));
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);

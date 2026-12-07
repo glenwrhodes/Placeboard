@@ -164,3 +164,56 @@ test('with the cooldown off, pages are told cooldownMs 0', async (t) => {
   const c = await join(crypto.randomUUID());
   assert.deepStrictEqual(c.cooldown, { type: 'cooldown', waitMs: 0, cooldownMs: 0 });
 });
+
+// ---- step 12: the cooldown survives a restart ----
+
+test('the store finds each user\'s latest placement since a time, reading only recent rows', () => {
+  const store = openStore(':memory:');
+  store.addPlacement({ x: 0, y: 0, color: 1, userId: 'old', placedAt: 100 });
+  store.addPlacement({ x: 0, y: 0, color: 1, userId: 'a', placedAt: 1000 });
+  store.addPlacement({ x: 0, y: 0, color: 1, userId: 'b', placedAt: 1500 });
+  store.addPlacement({ x: 0, y: 0, color: 1, userId: 'a', placedAt: 2000 });
+  assert.deepStrictEqual(store.lastPlacementsSince(900).sort(), [['a', 2000], ['b', 1500]]);
+  assert.deepStrictEqual(store.lastPlacementsSince(5000), []);
+});
+
+test('a game rebuilt from the log still knows who is waiting', () => {
+  const store = openStore(':memory:');
+  const g1 = createGame({ store, size: 256, cooldownMs: 5000 });
+  g1.place('done', 2, 2, 4, 4_000);
+  g1.place('waiting', 1, 1, 4, 10_000);
+  const g2 = createGame({ store, size: 256, cooldownMs: 5000, now: 12_000 });
+  assert.strictEqual(g2.waitMs('waiting', 12_000), 3000);
+  assert.strictEqual(g2.place('waiting', 3, 3, 4, 12_000).reason, 'cooldown');
+  assert.strictEqual(g2.waitMs('done', 12_000), 0);
+  assert.strictEqual(g2.place('done', 3, 3, 4, 12_000).ok, true);
+});
+
+test('if the clock went back across a restart, nobody waits longer than one cooldown', () => {
+  const store = openStore(':memory:');
+  createGame({ store, size: 256, cooldownMs: 5000 }).place('u', 1, 1, 4, 3_600_000);
+  const g = createGame({ store, size: 256, cooldownMs: 5000, now: 1000 }); // an hour earlier
+  assert.strictEqual(g.waitMs('u', 1000), 5000);
+});
+
+test('restarting the server does not reset a visitor\'s cooldown', async (t) => {
+  const { dbPath, cleanup } = tempDbPath();
+  let s2;
+  t.after(async () => { if (s2) await s2.close(); cleanup(); });
+  const id = crypto.randomUUID();
+
+  const s1 = await startServer({ port: 0, dbPath, size: 256 });
+  const c1 = connectClient(s1.server.address().port, { visitorId: id });
+  await c1.next(); // board
+  c1.send({ type: 'place', x: 1, y: 1, color: 4 });
+  assert.strictEqual((await c1.next()).type, 'placed');
+  await s1.close();
+
+  s2 = await startServer({ port: 0, dbPath, size: 256 });
+  const c2 = connectClient(s2.server.address().port, { visitorId: id });
+  await c2.next(); // board
+  assert.ok(c2.cooldown.waitMs > 4000, `still waiting after the restart: ${c2.cooldown.waitMs} ms`);
+  c2.send({ type: 'place', x: 2, y: 1, color: 4 });
+  assert.strictEqual((await c2.next()).reason, 'cooldown');
+  c2.ws.close();
+});

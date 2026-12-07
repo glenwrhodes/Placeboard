@@ -2,10 +2,12 @@
 // a browser uses and draws a wandering line in its own colour.
 //
 //   npm run bots 20                     20 bots on http://localhost:3000
-//   npm run bots -- 20 --rate 5         5 pixels a second per bot (default 3)
+//   npm run bots -- 20 --rate 5         at most 5 pixels a second per bot (default 3);
+//                                       the server's cooldown usually sets the pace
 //   npm run bots -- 20 --seconds 30     stop after 30 seconds (default: Ctrl+C)
 //   npm run bots -- 20 --seed 42        same lines every run
 //   npm run bots -- 20 --url ws://host:port/ws
+const crypto = require('node:crypto');
 const WebSocket = require('ws');
 const { createWalker, botColor } = require('../src/walker');
 
@@ -32,26 +34,37 @@ function parseArgs(argv) {
   return opts;
 }
 
+// One bot: a visitor of its own (its own pb_id cookie, kept across
+// reconnects) that obeys the cooldown like a page does. It sends one pixel,
+// waits for the server's answer, then sleeps for the longer of the server's
+// waitMs and its own --rate interval. A pixel that's rejected anyway is tried
+// again, so the line has no gaps.
 function startBot(index, opts, stats) {
   let walker = null; // made once the server tells us the board size
   const color = botColor(index);
+  const visitorId = crypto.randomUUID();
   const intervalMs = 1000 / opts.rate;
   let ws = null;
   let timer = null;
   let stopped = false;
+  let cell = null; // the next square to paint, kept until it's placed
 
-  function tick() {
-    if (walker && ws && ws.readyState === ws.OPEN) {
-      const { x, y } = walker.step();
-      ws.send(JSON.stringify({ type: 'place', x, y, color }));
-      stats.sent++;
-    }
-    // A little jitter so 20 bots don't all fire on the same millisecond.
-    timer = setTimeout(tick, intervalMs * (0.8 + Math.random() * 0.4));
+  function schedule(waitMs) {
+    clearTimeout(timer);
+    // A little jitter on the rate so 20 bots don't all fire on the same
+    // millisecond; the server's wait is never shortened.
+    timer = setTimeout(send, Math.max(waitMs, intervalMs * (0.8 + Math.random() * 0.4)));
+  }
+
+  function send() {
+    if (stopped || !walker || !ws || ws.readyState !== ws.OPEN) return;
+    if (!cell) cell = walker.step();
+    ws.send(JSON.stringify({ type: 'place', x: cell.x, y: cell.y, color }));
+    stats.sent++;
   }
 
   function connect() {
-    ws = new WebSocket(opts.url);
+    ws = new WebSocket(opts.url, { headers: { Cookie: `pb_id=${visitorId}` } });
     let opened = false;
     ws.on('open', () => { opened = true; stats.connected++; });
     ws.on('message', (data, isBinary) => {
@@ -60,11 +73,24 @@ function startBot(index, opts, stats) {
       // Everyone's pixels: bots don't need them, so skip decoding the bulk of traffic.
       if (text.startsWith('{"type":"pixel')) return;
       const msg = JSON.parse(text);
-      if (msg.type === 'board' && !walker) walker = createWalker({ seed: opts.seed + index * 7919, size: msg.size });
-      else if (msg.type === 'placed') stats.placed++;
-      else if (msg.type === 'rejected') stats.rejected++;
+      if (msg.type === 'board' && !walker) {
+        walker = createWalker({ seed: opts.seed + index * 7919, size: msg.size });
+      } else if (msg.type === 'cooldown') {
+        // Sent on connect, after a restart too: the server says when we may go.
+        clearTimeout(timer);
+        timer = setTimeout(send, msg.waitMs);
+      } else if (msg.type === 'placed') {
+        stats.placed++;
+        cell = null;
+        schedule(msg.waitMs);
+      } else if (msg.type === 'rejected') {
+        stats.rejected++;
+        if (msg.reason !== 'cooldown') cell = null; // a bad square: move on
+        schedule(msg.waitMs || 0);
+      }
     });
     ws.on('close', () => {
+      clearTimeout(timer);
       if (opened) stats.connected--;
       if (!stopped) setTimeout(connect, 1000); // server restarted? try again
     });
@@ -73,7 +99,7 @@ function startBot(index, opts, stats) {
 
   // Stagger start-up so bots join one after another, like a crowd arriving;
   // big crowds arrive faster so 200 bots are all in within about 5 seconds.
-  setTimeout(() => { connect(); tick(); }, index * Math.min(150, 5000 / opts.count));
+  timer = setTimeout(connect, index * Math.min(150, 5000 / opts.count));
 
   return () => {
     stopped = true;
@@ -96,8 +122,16 @@ function main() {
   const stops = [];
   for (let i = 0; i < opts.count; i++) stops.push(startBot(i, opts, stats));
 
-  const report = () =>
-    console.log(`connected ${stats.connected}/${opts.count}  placed ${stats.placed}  rejected ${stats.rejected}`);
+  // Pixels a second since the last report: with a cooldown, about count / cooldown.
+  let lastPlaced = 0;
+  let lastAt = Date.now();
+  const report = () => {
+    const now = Date.now();
+    const perSec = ((stats.placed - lastPlaced) * 1000) / Math.max(1, now - lastAt);
+    lastPlaced = stats.placed;
+    lastAt = now;
+    console.log(`connected ${stats.connected}/${opts.count}  placed ${stats.placed} (${perSec.toFixed(1)}/s)  rejected ${stats.rejected}`);
+  };
   const reporter = setInterval(report, 5000);
 
   const stopAll = () => {
@@ -113,4 +147,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { parseArgs };
+module.exports = { parseArgs, startBot };

@@ -29,6 +29,7 @@ function openStore(dbPath) {
   );
   const all = db.prepare('SELECT id, x, y, color FROM placements ORDER BY id');
   const count = db.prepare('SELECT COUNT(*) AS n FROM placements');
+  const newestFirst = db.prepare('SELECT user_id, placed_at FROM placements ORDER BY id DESC');
 
   return {
     // Returns the new placement's id.
@@ -38,6 +39,18 @@ function openStore(dbPath) {
     // Calls fn({ id, x, y, color }) for every placement, oldest first.
     eachPlacement(fn) {
       for (const row of all.iterate()) fn(row);
+    },
+    // Each user's latest placement at or after `since` (ms), as
+    // [[userId, placedAt], ...]. Reads backwards from the newest row and stops
+    // at the first older one, so it only touches the last few seconds of log.
+    // (Rows are written as they happen, so newer ids have newer times.)
+    lastPlacementsSince(since) {
+      const latest = new Map();
+      for (const { user_id: userId, placed_at: placedAt } of newestFirst.iterate()) {
+        if (placedAt < since) break;
+        if (!latest.has(userId)) latest.set(userId, placedAt);
+      }
+      return [...latest];
     },
     countPlacements() {
       return count.get().n;

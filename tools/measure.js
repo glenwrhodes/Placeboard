@@ -79,7 +79,8 @@ const killTree = (p) => p && p.exitCode === null && spawnSync('taskkill', ['/pid
     const t0 = Date.now();
     server = spawn(process.execPath, ['src/server.js'], {
       cwd: ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'],
-      env: { ...process.env, PORT: String(PORT), DB_PATH: dbPath, BOARD_SIZE: String(SIZE), PLACEBOARD_STATS: '1' },
+      // No cooldown: this measures load, so the bots' --rate sets the pace.
+      env: { ...process.env, PORT: String(PORT), DB_PATH: dbPath, BOARD_SIZE: String(SIZE), PLACEBOARD_STATS: '1', COOLDOWN_SECONDS: '0' },
     });
     for (;;) {
       try { if ((await fetch(`${base}/api/stats`)).ok) break; } catch {}

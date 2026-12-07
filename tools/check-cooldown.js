@@ -2,7 +2,7 @@
 // - two quick clicks place only the first pixel; another visitor sees just that
 // - the pill counts down "Next pixel in 5s" ... "1s", then "Ready"
 // - the hover outline is faint while waiting, and a click then shakes the pill
-// - a reload picks the countdown up where it was
+// - a reload picks the countdown up where it was, and so does a server restart
 // Usage: node tools/check-cooldown.js   (screenshots in shots/)
 const assert = require('node:assert');
 const { withServerPage, ensureDir } = require('./browser');
@@ -41,7 +41,7 @@ const recordPill = (page) => page.evaluate(() => {
   }).observe(el, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['class'] });
 });
 
-withServerPage(async (page, { openPage }) => {
+withServerPage(async (page, { openPage, restartServer }) => {
   ensureDir('shots/x');
   await waitForBoard(page);
   const id = (await page.context().cookies()).find((c) => c.name === 'pb_id');
@@ -105,5 +105,16 @@ withServerPage(async (page, { openPage }) => {
   await clickCell(page, 106, 100);
   assert.deepStrictEqual(await waitForPixels(page, [[106, 100, 3]]), [], 'click once ready painted');
   console.log('7. once "Ready", the next click paints (106,100)');
+
+  // The server restarts mid-wait: the page reconnects and is still waiting.
+  await restartServer();
+  await waitForBoard(page);
+  const afterRestart = await pill(page).innerText();
+  assert.match(afterRestart, /^Next pixel in [1-4]s$/, 'a restart does not reset the cooldown');
+  await zoomIn(page);
+  await clickCell(page, 108, 100);
+  await page.waitForTimeout(400);
+  assert.deepStrictEqual(await canvasMismatches(page, [[108, 100, 0]]), [], 'click straight after the restart painted nothing');
+  console.log(`8. the server restarted mid-wait: the page came back with "${afterRestart}" and a click placed nothing`);
   console.log('saved shots/cooldown-ready.png and shots/cooldown-waiting.png');
 }, { env: { BOARD_SIZE: '256', COOLDOWN_SECONDS: String(COOLDOWN_S) } });

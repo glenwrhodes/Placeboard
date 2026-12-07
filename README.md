@@ -30,7 +30,8 @@ the palette counts it down ("Next pixel in 4s", then "Ready"), and the outline
 under the cursor goes faint until then; a click during the wait just shakes
 the pill. The wait belongs to your browser, not the tab: the page gives each
 browser a random id in a cookie (`pb_id`), so other tabs and reloads wait too,
-and a reloaded page carries on the countdown where it was.
+and a reloaded page carries on the countdown where it was. Waits survive a
+server restart as well: they're rebuilt from the saved placements.
 
 The outline under the cursor shows the square you're about to paint, with its
 x,y in the bottom-left corner. The top-right shows how many people are on the
@@ -44,24 +45,27 @@ To see a crowd, start the server, then in a second terminal:
 npm run bots 20
 ```
 
-Each bot connects over the same WebSocket a browser uses and draws a
-wandering line in its own colour, 3 pixels a second. Stop them with Ctrl+C.
+Each bot is a visitor of its own: it connects over the same WebSocket a
+browser uses, with its own `pb_id` cookie, and draws a wandering line in its
+own colour. Bots obey the cooldown like anyone else: after each pixel a bot
+waits until the server says it may place again, so none are rejected. At the
+default 5 seconds, 20 bots place 4 pixels a second between them and 200 bots
+place 40. Stop them with Ctrl+C.
 
 | Option | Default | |
 | --- | --- | --- |
 | `20` (a number) | 10 | How many bots, 1 to 500 |
-| `--rate 5` | 3 | Pixels per second per bot |
+| `--rate 5` | 3 | Top speed, pixels per second per bot (the cooldown usually sets the pace) |
 | `--seconds 30` | until Ctrl+C | Stop after this long |
 | `--seed 42` | random | Same lines every run |
 | `--url ws://host:port/ws` | `ws://localhost:$PORT/ws` | Server to connect to |
 
 Options after the count need `--` so npm passes them on:
-`npm run bots -- 200 --rate 2`. A 1024 board copes with 200 bots
-(about 600 pixels a second) on one ordinary PC.
+`npm run bots -- 200 --seconds 60`.
 
-Bots don't wait out the cooldown yet, so with the default 5 seconds most of
-their pixels are rejected. Start the server with `COOLDOWN_SECONDS=0` to watch
-them draw.
+To load-test, turn the cooldown off so `--rate` sets the pace:
+`COOLDOWN_SECONDS=0 npm start`, then `npm run bots 200` is about 600 pixels a
+second, which a 1024 board copes with on one ordinary PC.
 
 ## Settings
 
